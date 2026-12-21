@@ -1,17 +1,17 @@
 {
-  "name": "PortaFácil Entregas",
-  "short_name": "PortaFácil",
+  "name": "Recebaí — Suas entregas, sempre conectadas!",
+  "short_name": "Recebaí",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f8fafc",
-  "theme_color": "#2563eb",
+  "theme_color": "#0f172a",
   "orientation": "any",
-  "description": "Sistema de registro rápido de entregas para portarias de condomínios",
+  "description": "Sistema de registro rápido de entregas com aviso automático no WhatsApp para portarias de condomínios",
   "icons": [
     {
-      "src": "data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📦</text></svg>",
+      "src": "/assets/aistudio/file_00000000fcf0820e8c306e4f11590ff8_a1f4562e.png",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/png"
     }
   ]
 }

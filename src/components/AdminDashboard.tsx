@@ -543,7 +543,7 @@ export const AdminDashboard: React.FC = () => {
               <strong className="font-extrabold">Plano suspenso:</strong> o plano deste condomínio está temporariamente suspenso. Entre em contato com o administrador do sistema para regularizar.
             </div>
             <a
-              href="https://wa.me/5512997759925?text=Ol%C3%A1!%20Preciso%20regularizar%20o%20plano%20do%20meu%20condom%C3%ADnio%20no%20PortaF%C3%A1cil."
+              href="https://wa.me/5512997759925?text=Ol%C3%A1!%20Preciso%20regularizar%20o%20plano%20do%20meu%20condom%C3%ADnio%20no%20Receba%C3%AD."
               target="_blank"
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold whitespace-nowrap text-center transition-colors"

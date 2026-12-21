@@ -1,9 +1,10 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Tablet, MessageCircle } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 const ADMIN_WHATSAPP_URL =
-  'https://wa.me/5512997759925?text=Ol%C3%A1!%20Gostaria%20de%20conhecer%20e%20contratar%20o%20sistema%20PortaF%C3%A1cil%20para%20meu%20condom%C3%ADnio.';
+  'https://wa.me/5512997759925?text=Ol%C3%A1!%20Gostaria%20de%20conhecer%20e%20contratar%20o%20sistema%20Receba%C3%AD%20para%20meu%20condom%C3%ADnio.';
 
 export const Navbar: React.FC = () => {
   const location = useLocation();
@@ -35,9 +36,7 @@ export const Navbar: React.FC = () => {
     return (
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40 w-full">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
-          <span className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 select-none">
-            PortaFácil
-          </span>
+          <BrandLogo size="sm" />
 
           <div className="flex items-center shrink-0">
             <Link
@@ -57,12 +56,9 @@ export const Navbar: React.FC = () => {
   return (
     <header className="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-40 w-full">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-        {/* Zona 1: Wordmark */}
-        <Link
-          to="/"
-          className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-        >
-          PortaFácil
+        {/* Zona 1: Logotipo */}
+        <Link to="/" className="inline-flex items-center shrink-0" aria-label="Recebaí">
+          <BrandLogo size="md" />
         </Link>
 
         {/* Zona 2: Links de navegação da página comercial */}

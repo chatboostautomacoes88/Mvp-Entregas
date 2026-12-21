@@ -17,6 +17,7 @@ import {
   RefreshCw,
   AlertTriangle,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 const DEFAULT_BLOCK_LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
 
@@ -350,23 +351,28 @@ export const SuperAdminDashboard: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-400">
-              <Lock className="w-4 h-4" />
-              <span>Acesso restrito</span>
+          <div className="space-y-4">
+            <div className="flex justify-center">
+              <BrandLogo size="lg" onDark />
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-white">
-              {authChecking
-                ? 'Carregando...'
-                : isFirstRunSetup
-                ? 'Configurar Super Admin'
-                : 'Super Admin · PortaFácil'}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-              {isFirstRunSetup
-                ? 'Defina o e-mail e a senha do administrador para iniciar o painel neste ambiente de pré-visualização.'
-                : 'Entre com suas credenciais de administrador para gerenciar condomínios e planos.'}
-            </p>
+            <div className="space-y-1.5 text-center">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-400">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Acesso restrito</span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                {authChecking
+                  ? 'Carregando...'
+                  : isFirstRunSetup
+                  ? 'Configurar Super Admin'
+                  : 'Painel Super Admin'}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                {isFirstRunSetup
+                  ? 'Defina o e-mail e a senha do administrador para iniciar o painel neste ambiente de pré-visualização.'
+                  : 'Entre com suas credenciais de administrador para gerenciar condomínios e planos.'}
+              </p>
+            </div>
           </div>
 
           {!authChecking && (
@@ -479,12 +485,13 @@ export const SuperAdminDashboard: React.FC = () => {
       <header className="bg-slate-950 text-white border-b border-slate-800 sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <Shield className="w-5 h-5 text-blue-400 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-sm sm:text-base font-extrabold tracking-tight truncate">
-                PortaFácil · Super Admin
+            <BrandLogo size="sm" onDark />
+            <div className="min-w-0 hidden sm:block">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-400">
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>Super Admin</span>
               </div>
-              <div className="text-[11px] text-slate-400 truncate hidden sm:block">
+              <div className="text-[11px] text-slate-400 truncate">
                 {adminEmail}
               </div>
             </div>

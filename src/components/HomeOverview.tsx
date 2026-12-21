@@ -8,6 +8,7 @@ import {
   Users,
   Check,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 const ADMIN_WHATSAPP_NUMBER = '5512997759925';
 
@@ -59,7 +60,7 @@ const PLANS = [
 
 export const HomeOverview: React.FC = () => {
   const mainContactUrl = buildWhatsAppLink(
-    'Olá! Gostaria de conhecer o sistema PortaFácil e ativar para o meu condomínio.'
+    'Olá! Gostaria de conhecer o sistema Recebaí e ativar para o meu condomínio.'
   );
 
   return (
@@ -265,7 +266,7 @@ export const HomeOverview: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {PLANS.map((plan) => {
               const planWhatsAppUrl = buildWhatsAppLink(
-                `Olá! Tenho interesse no plano ${plan.name} do PortaFácil para o meu condomínio.`
+                `Olá! Tenho interesse no plano ${plan.name} do Recebaí para o meu condomínio.`
               );
               return (
                 <div
@@ -346,7 +347,7 @@ export const HomeOverview: React.FC = () => {
       <section className="border-t border-slate-200 bg-slate-50 py-14 sm:py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-5">
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 text-balance">
-            Quer ativar o PortaFácil no seu condomínio?
+            Quer ativar o Recebaí no seu condomínio?
           </h2>
           <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto">
             Converse diretamente com o administrador do sistema pelo WhatsApp para tirar dúvidas, ver uma demonstração e liberar o acesso exclusivo da sua portaria.
@@ -368,7 +369,7 @@ export const HomeOverview: React.FC = () => {
       {/* 6. QUIET FOOTER (NO SUPER ADMIN ACCESS) */}
       <footer className="border-t border-slate-200 bg-white py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <span className="font-semibold text-slate-700">PortaFácil Entregas</span>
+          <BrandLogo size="sm" />
           <div className="flex items-center gap-6">
             <a href="#como-funciona" className="hover:text-slate-900">
               Como funciona

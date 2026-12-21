@@ -11,6 +11,7 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 export const ResidentConfirm: React.FC = () => {
   const { deliveryId } = useParams<{ deliveryId: string }>();
@@ -222,8 +223,9 @@ export const ResidentConfirm: React.FC = () => {
         )}
       </main>
 
-      <footer className="text-center text-[11px] text-slate-600 pb-2">
-        PortaFácil Entregas · Confirmação do Morador
+      <footer className="flex flex-col items-center gap-1.5 text-center text-[11px] text-slate-500 pb-3">
+        <BrandLogo size="xs" onDark />
+        <span>Confirmação do Morador</span>
       </footer>
     </div>
   );

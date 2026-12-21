@@ -18,6 +18,7 @@ import {
   Radio,
   ChevronRight,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 type KioskStep = 'block' | 'unit' | 'type' | 'confirm' | 'success';
 type LiveStatusFilter = 'todas' | 'Morador descendo' | 'Deixar na portaria';
@@ -700,9 +701,10 @@ export const KioskHome: React.FC = () => {
       </main>
 
       {/* Footer Info with discreet Portaria PIN unlock */}
-      <footer className="py-3 px-4 flex items-center justify-center gap-2 text-[11px] sm:text-xs text-slate-500 border-t border-slate-900">
+      <footer className="py-3 px-4 flex items-center justify-center gap-2.5 text-[11px] sm:text-xs text-slate-400 border-t border-slate-900">
+        <BrandLogo size="xs" onDark />
         <span>
-          {condominium?.name || 'PortaFácil Entregas'} · Totem ({blocks.length}{' '}
+          {condominium?.name || 'Recebaí'} · Totem ({blocks.length}{' '}
           {blocks.length === 1 ? 'bloco' : 'blocos'})
         </span>
         <button

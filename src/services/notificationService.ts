@@ -151,8 +151,8 @@ export const notificationService = {
     slug: string,
     condominiumName?: string
   ): Promise<WhatsAppSendResult> {
-    const condLabel = condominiumName || 'PortaFácil';
-    const message = `Teste de integração PortaFácil (${condLabel}): o WhatsApp da portaria está conectado e pronto para avisar os moradores!`;
+    const condLabel = condominiumName || 'Recebaí';
+    const message = `Teste de integração Recebaí (${condLabel}): o WhatsApp da portaria está conectado e pronto para avisar os moradores!`;
     return this.dispatchWhatsApp(phone, message, slug);
   },
 };
