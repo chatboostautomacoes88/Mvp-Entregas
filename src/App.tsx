@@ -10,14 +10,18 @@ import { HomeOverview } from './components/HomeOverview';
 import { KioskHome } from './components/KioskHome';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ResidentConfirm } from './components/ResidentConfirm';
+import { SuperAdminDashboard } from './components/SuperAdminDashboard';
 
 export default function App() {
   return (
     <BrowserRouter>
       <Navbar />
       <Routes>
-        {/* Landing page multi-tenant e cadastro de condomínios */}
+        {/* Página de vendas comercial (sem acesso direto ao Super Admin) */}
         <Route path="/" element={<HomeOverview />} />
+
+        {/* Painel privado do Super Admin (login por e-mail e senha) */}
+        <Route path="/super-admin" element={<SuperAdminDashboard />} />
 
         {/* Rotas multi-tenant por condomínio (/:slug/totem e /:slug/portaria) */}
         <Route path="/:slug/totem" element={<KioskHome />} />

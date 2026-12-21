@@ -8,8 +8,20 @@ create table if not exists public.condominiums (
   pin text default '1234',
   blocks_count integer default 8,
   units_per_block integer default 16,
+  plan_tier text default 'Profissional',
+  plan_status text default 'ativo',
+  plan_price numeric(10,2) default 199.00,
+  plan_expires_at date,
+  contact_phone text,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
+
+-- Safe migrations for existing condominiums tables
+alter table public.condominiums add column if not exists plan_tier text default 'Profissional';
+alter table public.condominiums add column if not exists plan_status text default 'ativo';
+alter table public.condominiums add column if not exists plan_price numeric(10,2) default 199.00;
+alter table public.condominiums add column if not exists plan_expires_at date;
+alter table public.condominiums add column if not exists contact_phone text;
 
 -- Blocks
 create table if not exists public.blocks (

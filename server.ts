@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import sendWhatsAppHandler from './api/send-whatsapp';
 import whatsappInstanceHandler from './api/whatsapp-instance';
+import superAdminAuthHandler from './api/super-admin-auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,10 @@ async function startServer() {
 
   app.post('/api/whatsapp-instance', async (req, res) => {
     await whatsappInstanceHandler(req, res);
+  });
+
+  app.post('/api/super-admin-auth', async (req, res) => {
+    await superAdminAuthHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -1,8 +1,9 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { Condominium, Block, Unit, Delivery, DeliveryStatus } from '../types';
+import { Condominium, Block, Unit, Delivery, DeliveryStatus, PlanTier, PlanStatus } from '../types';
 import { notificationService } from './notificationService';
 
 const TENANTS_STORAGE_KEY = 'portafacil_tenants_v1';
+const PLAN_META_STORAGE_KEY = 'portafacil_plan_meta_v1';
 const ACTIVE_TENANT_STORAGE_KEY = 'portafacil_active_tenant_id_v1';
 const BLOCKS_STORAGE_KEY = 'portafacil_blocks_v1';
 const UNITS_STORAGE_KEY = 'portafacil_units_v3';
@@ -40,8 +41,50 @@ const DEMO_CONDOMINIUM: Condominium = {
   pin: '1234',
   blocks_count: 8,
   units_per_block: 16,
+  plan_tier: 'Profissional',
+  plan_status: 'ativo',
+  plan_price: 199,
   created_at: new Date().toISOString(),
 };
+
+type PlanMeta = {
+  plan_tier?: PlanTier;
+  plan_status?: PlanStatus;
+  plan_price?: number;
+  plan_expires_at?: string;
+  contact_phone?: string;
+};
+
+function readPlanMetaMap(): Record<string, PlanMeta> {
+  try {
+    const raw = localStorage.getItem(PLAN_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePlanMeta(condId: string, meta: PlanMeta) {
+  try {
+    const current = readPlanMetaMap();
+    current[condId] = { ...(current[condId] || {}), ...meta };
+    localStorage.setItem(PLAN_META_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function removePlanMeta(condId: string) {
+  try {
+    const current = readPlanMetaMap();
+    delete current[condId];
+    localStorage.setItem(PLAN_META_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore
+  }
+}
 
 function generateBlocksForTenant(
   condominiumId: string,
@@ -274,6 +317,21 @@ export interface CreateCondominiumPayload {
   pin: string;
   customBlockNames?: string[];
   customUnitNumbers?: string[];
+  plan_tier?: PlanTier;
+  plan_status?: PlanStatus;
+  plan_price?: number;
+  plan_expires_at?: string;
+  contact_phone?: string;
+}
+
+export interface UpdateCondominiumPayload {
+  name?: string;
+  pin?: string;
+  plan_tier?: PlanTier;
+  plan_status?: PlanStatus;
+  plan_price?: number;
+  plan_expires_at?: string;
+  contact_phone?: string;
 }
 
 export const dataService = {
@@ -287,23 +345,40 @@ export const dataService = {
   },
 
   async getCondominiums(): Promise<Condominium[]> {
+    const metaMap = readPlanMetaMap();
     if (isSupabaseConfigured()) {
       try {
         const { data, error } = await supabase
           .from('condominiums')
           .select('*')
           .order('created_at', { ascending: false });
-        if (data && !error && data.length > 0) {
-          return data.map((c: any) => ({
-            ...c,
-            slug: c.slug || slugify(c.name),
-          }));
+        if (data && !error) {
+          return data.map((c: any) => {
+            const fallbackMeta = metaMap[c.id] || {};
+            return {
+              ...c,
+              slug: c.slug || slugify(c.name),
+              plan_tier: c.plan_tier || fallbackMeta.plan_tier || 'Profissional',
+              plan_status: c.plan_status || fallbackMeta.plan_status || 'ativo',
+              plan_price:
+                c.plan_price !== undefined && c.plan_price !== null
+                  ? Number(c.plan_price)
+                  : fallbackMeta.plan_price ?? 199,
+              plan_expires_at: c.plan_expires_at || fallbackMeta.plan_expires_at || '',
+              contact_phone: c.contact_phone || fallbackMeta.contact_phone || '',
+            };
+          });
         }
       } catch (e) {
         console.warn('Supabase fetch condominiums failed, falling back locally:', e);
       }
     }
-    return readLocalTenants();
+    return readLocalTenants().map((c) => ({
+      ...c,
+      plan_tier: c.plan_tier || 'Profissional',
+      plan_status: c.plan_status || 'ativo',
+      plan_price: c.plan_price ?? 199,
+    }));
   },
 
   async getCondominiumBySlug(slug: string): Promise<Condominium | null> {
@@ -350,21 +425,66 @@ export const dataService = {
       return custom || ALPHABET[idx] || `${idx + 1}`;
     });
 
+    const planTier: PlanTier = payload.plan_tier || 'Profissional';
+    const planStatus: PlanStatus = payload.plan_status || 'ativo';
+    const planPrice = typeof payload.plan_price === 'number' && !Number.isNaN(payload.plan_price)
+      ? payload.plan_price
+      : planTier === 'Essencial'
+      ? 129
+      : planTier === 'Enterprise'
+      ? 349
+      : 199;
+    const planExpiresAt = payload.plan_expires_at?.trim() || '';
+    const contactPhone = payload.contact_phone?.trim() || '';
+
     if (isSupabaseConfigured()) {
       try {
-        const { data: createdCond, error: condError } = await supabase
+        const fullInsert: Record<string, unknown> = {
+          slug: finalSlug,
+          name: payload.name.trim(),
+          pin: safePin,
+          blocks_count: blocksCount,
+          units_per_block: unitNumbers.length,
+          plan_tier: planTier,
+          plan_status: planStatus,
+          plan_price: planPrice,
+          ...(planExpiresAt ? { plan_expires_at: planExpiresAt } : {}),
+          ...(contactPhone ? { contact_phone: contactPhone } : {}),
+        };
+
+        let insertResult = await supabase
           .from('condominiums')
-          .insert({
-            slug: finalSlug,
-            name: payload.name.trim(),
-            pin: safePin,
-            blocks_count: blocksCount,
-            units_per_block: unitNumbers.length,
-          })
+          .insert(fullInsert)
           .select()
           .single();
 
+        // Fallback if existing Supabase table has not run the plan columns ALTER TABLE yet
+        if (insertResult.error) {
+          insertResult = await supabase
+            .from('condominiums')
+            .insert({
+              slug: finalSlug,
+              name: payload.name.trim(),
+              pin: safePin,
+              blocks_count: blocksCount,
+              units_per_block: unitNumbers.length,
+            })
+            .select()
+            .single();
+        }
+
+        const createdCond = insertResult.data;
+        const condError = insertResult.error;
+
         if (createdCond && !condError) {
+          savePlanMeta(createdCond.id, {
+            plan_tier: planTier,
+            plan_status: planStatus,
+            plan_price: planPrice,
+            plan_expires_at: planExpiresAt,
+            contact_phone: contactPhone,
+          });
+
           const blocksToInsert = resolvedBlockNames.map((name) => ({
             condominium_id: createdCond.id,
             name,
@@ -397,6 +517,11 @@ export const dataService = {
           return {
             ...createdCond,
             slug: createdCond.slug || finalSlug,
+            plan_tier: createdCond.plan_tier || planTier,
+            plan_status: createdCond.plan_status || planStatus,
+            plan_price: createdCond.plan_price ?? planPrice,
+            plan_expires_at: createdCond.plan_expires_at || planExpiresAt,
+            contact_phone: createdCond.contact_phone || contactPhone,
           };
         }
       } catch (e) {
@@ -413,6 +538,11 @@ export const dataService = {
       pin: safePin,
       blocks_count: blocksCount,
       units_per_block: unitNumbers.length,
+      plan_tier: planTier,
+      plan_status: planStatus,
+      plan_price: planPrice,
+      plan_expires_at: planExpiresAt,
+      contact_phone: contactPhone,
       created_at: now,
     };
 
@@ -432,6 +562,142 @@ export const dataService = {
     broadcastLiveChange();
 
     return newCond;
+  },
+
+  async updateCondominium(
+    condominiumId: string,
+    updates: UpdateCondominiumPayload
+  ): Promise<Condominium | null> {
+    const cleanCore: Record<string, unknown> = {};
+    if (updates.name !== undefined && updates.name.trim()) {
+      cleanCore.name = updates.name.trim();
+    }
+    if (updates.pin !== undefined && updates.pin.trim().length >= 4) {
+      cleanCore.pin = updates.pin.trim();
+      localStorage.setItem(`portafacil_pin_${condominiumId}`, updates.pin.trim());
+    }
+
+    const cleanPlan: Record<string, unknown> = {};
+    if (updates.plan_tier !== undefined) cleanPlan.plan_tier = updates.plan_tier;
+    if (updates.plan_status !== undefined) cleanPlan.plan_status = updates.plan_status;
+    if (updates.plan_price !== undefined && !Number.isNaN(updates.plan_price)) {
+      cleanPlan.plan_price = updates.plan_price;
+    }
+    if (updates.plan_expires_at !== undefined) {
+      cleanPlan.plan_expires_at = updates.plan_expires_at.trim() || null;
+    }
+    if (updates.contact_phone !== undefined) {
+      cleanPlan.contact_phone = updates.contact_phone.trim();
+    }
+
+    savePlanMeta(condominiumId, {
+      ...(updates.plan_tier !== undefined ? { plan_tier: updates.plan_tier } : {}),
+      ...(updates.plan_status !== undefined ? { plan_status: updates.plan_status } : {}),
+      ...(updates.plan_price !== undefined ? { plan_price: updates.plan_price } : {}),
+      ...(updates.plan_expires_at !== undefined
+        ? { plan_expires_at: updates.plan_expires_at.trim() }
+        : {}),
+      ...(updates.contact_phone !== undefined
+        ? { contact_phone: updates.contact_phone.trim() }
+        : {}),
+    });
+
+    if (isSupabaseConfigured()) {
+      try {
+        const merged = { ...cleanCore, ...cleanPlan };
+        let res = await supabase
+          .from('condominiums')
+          .update(merged)
+          .eq('id', condominiumId)
+          .select()
+          .single();
+
+        if (res.error && Object.keys(cleanCore).length > 0) {
+          res = await supabase
+            .from('condominiums')
+            .update(cleanCore)
+            .eq('id', condominiumId)
+            .select()
+            .single();
+        }
+
+        if (res.data && !res.error) {
+          broadcastLiveChange();
+          return {
+            ...res.data,
+            slug: res.data.slug || slugify(res.data.name),
+            plan_tier: res.data.plan_tier || updates.plan_tier || 'Profissional',
+            plan_status: res.data.plan_status || updates.plan_status || 'ativo',
+            plan_price:
+              res.data.plan_price !== undefined && res.data.plan_price !== null
+                ? Number(res.data.plan_price)
+                : updates.plan_price ?? 199,
+            plan_expires_at: res.data.plan_expires_at || updates.plan_expires_at || '',
+            contact_phone: res.data.contact_phone || updates.contact_phone || '',
+          };
+        }
+      } catch (e) {
+        console.warn('Supabase update condominium failed, updating locally:', e);
+      }
+    }
+
+    const current = readLocalTenants();
+    let updatedItem: Condominium | null = null;
+    const updated = current.map((c) => {
+      if (c.id !== condominiumId) return c;
+      updatedItem = {
+        ...c,
+        ...(updates.name?.trim() ? { name: updates.name.trim() } : {}),
+        ...(updates.pin?.trim() ? { pin: updates.pin.trim() } : {}),
+        ...(updates.plan_tier ? { plan_tier: updates.plan_tier } : {}),
+        ...(updates.plan_status ? { plan_status: updates.plan_status } : {}),
+        ...(updates.plan_price !== undefined ? { plan_price: updates.plan_price } : {}),
+        ...(updates.plan_expires_at !== undefined
+          ? { plan_expires_at: updates.plan_expires_at.trim() }
+          : {}),
+        ...(updates.contact_phone !== undefined
+          ? { contact_phone: updates.contact_phone.trim() }
+          : {}),
+      };
+      return updatedItem;
+    });
+    localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify(updated));
+    broadcastLiveChange();
+    return updatedItem;
+  },
+
+  async deleteCondominium(condominiumId: string): Promise<void> {
+    removePlanMeta(condominiumId);
+    if (isSupabaseConfigured()) {
+      try {
+        const { error } = await supabase
+          .from('condominiums')
+          .delete()
+          .eq('id', condominiumId);
+        if (!error) {
+          broadcastLiveChange();
+          return;
+        }
+      } catch (e) {
+        console.warn('Supabase delete condominium failed, deleting locally:', e);
+      }
+    }
+
+    const remainingTenants = readLocalTenants().filter((c) => c.id !== condominiumId);
+    localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify(remainingTenants));
+    localStorage.setItem(
+      BLOCKS_STORAGE_KEY,
+      JSON.stringify(readLocalBlocks().filter((b) => b.condominium_id !== condominiumId))
+    );
+    localStorage.setItem(
+      UNITS_STORAGE_KEY,
+      JSON.stringify(readLocalUnits().filter((u) => u.condominium_id !== condominiumId))
+    );
+    localStorage.setItem(
+      DELIVERIES_STORAGE_KEY,
+      JSON.stringify(readLocalDeliveries().filter((d) => d.condominium_id !== condominiumId))
+    );
+    broadcastLiveChange();
   },
 
   async getBlocks(condominiumId: string): Promise<Block[]> {

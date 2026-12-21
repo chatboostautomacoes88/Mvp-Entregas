@@ -1,3 +1,6 @@
+export type PlanTier = 'Essencial' | 'Profissional' | 'Enterprise';
+export type PlanStatus = 'ativo' | 'teste' | 'suspenso';
+
 export interface Condominium {
   id: string;
   slug: string;
@@ -5,6 +8,11 @@ export interface Condominium {
   pin?: string;
   blocks_count?: number;
   units_per_block?: number;
+  plan_tier?: PlanTier;
+  plan_status?: PlanStatus;
+  plan_price?: number;
+  plan_expires_at?: string;
+  contact_phone?: string;
   created_at: string;
 }
 

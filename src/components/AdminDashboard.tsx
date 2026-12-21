@@ -37,7 +37,6 @@ export const AdminDashboard: React.FC = () => {
   const { slug } = useParams<{ slug?: string }>();
 
   const [condominium, setCondominium] = useState<Condominium | null>(null);
-  const [condominiums, setCondominiums] = useState<Condominium[]>([]);
   const [condominiumId, setCondominiumId] = useState<string>('d3b07384-d113-4ec2-a799-967a99f18730');
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
@@ -109,12 +108,8 @@ export const AdminDashboard: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [cond, allConds] = await Promise.all([
-        dataService.getCondominium(slug),
-        dataService.getCondominiums(),
-      ]);
+      const cond = await dataService.getCondominium(slug);
       setCondominium(cond);
-      setCondominiums(allConds);
       setCondominiumId(cond.id);
       setTenantPin(dataService.getTenantPin(cond.id, cond.pin));
       dataService.setActiveCondominiumId(cond.id);
@@ -522,27 +517,6 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
-            {condominiums.length > 1 && (
-              <select
-                aria-label="Trocar condomínio"
-                value={tenantSlug}
-                onChange={(e) => {
-                  const next = condominiums.find((c) => c.slug === e.target.value);
-                  if (next) {
-                    dataService.setActiveCondominiumId(next.id);
-                    navigate(`/${next.slug}/portaria`);
-                  }
-                }}
-                className="min-h-[40px] px-3 py-2 bg-slate-800 border border-slate-700 text-slate-100 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-400"
-              >
-                {condominiums.map((c) => (
-                  <option key={c.id} value={c.slug}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
             <button
               onClick={loadData}
               className="min-h-[40px] bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-medium text-xs sm:text-sm flex items-center space-x-1.5 transition-colors border border-slate-700"
@@ -563,6 +537,22 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6 sm:space-y-8 w-full">
+        {condominium?.plan_status === 'suspenso' && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs sm:text-sm text-red-900">
+              <strong className="font-extrabold">Plano suspenso:</strong> o plano deste condomínio está temporariamente suspenso. Entre em contato com o administrador do sistema para regularizar.
+            </div>
+            <a
+              href="https://wa.me/5512997759925?text=Ol%C3%A1!%20Preciso%20regularizar%20o%20plano%20do%20meu%20condom%C3%ADnio%20no%20PortaF%C3%A1cil."
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold whitespace-nowrap text-center transition-colors"
+            >
+              Falar no WhatsApp
+            </a>
+          </div>
+        )}
+
         {/* Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
           <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-blue-200 flex items-center justify-between">
@@ -626,6 +616,18 @@ export const AdminDashboard: React.FC = () => {
           >
             <Building2 className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
             <span>Unidades ({units.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('whatsapp')}
+            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
+              activeTab === 'whatsapp'
+                ? 'border-emerald-600 text-emerald-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <QrCode className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+            <span>WhatsApp</span>
           </button>
 
           <button

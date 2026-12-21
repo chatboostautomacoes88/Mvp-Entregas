@@ -1,202 +1,115 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { dataService, UnitPattern, UNIT_PATTERNS } from '../services/dataService';
-import { Condominium } from '../types';
+import React from 'react';
 import {
+  MessageCircle,
+  ArrowRight,
   Tablet,
   ShieldCheck,
-  ArrowRight,
-  CheckCircle2,
-  Building2,
+  QrCode,
+  Users,
+  Check,
 } from 'lucide-react';
 
-const DEFAULT_BLOCK_LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
+const ADMIN_WHATSAPP_NUMBER = '5512997759925';
 
-function buildDefaultBlockNames(count: number, previous: string[] = []): string[] {
-  return Array.from({ length: count }, (_, idx) => {
-    const existing = previous[idx];
-    return existing !== undefined ? existing : DEFAULT_BLOCK_LETTERS[idx] || `${idx + 1}`;
-  });
+function buildWhatsAppLink(text: string): string {
+  return `https://wa.me/${ADMIN_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
 }
 
-function parseUnitNumbers(raw: string): string[] {
-  const seen = new Set<string>();
-  return raw
-    .split(/[\s,;]+/)
-    .map((item) => item.trim())
-    .filter((item) => {
-      if (!item || seen.has(item)) return false;
-      seen.add(item);
-      return true;
-    });
-}
+const PLANS = [
+  {
+    name: 'Essencial',
+    audience: 'Para condomínios menores',
+    price: '129',
+    limits: 'Até 4 blocos · Até 80 unidades',
+    features: [
+      'Totem exclusivo travado por PIN',
+      'Painel da portaria ao vivo',
+      'WhatsApp próprio conectado via QR Code',
+      'Timer automático de 30s para resposta',
+    ],
+    featured: false,
+  },
+  {
+    name: 'Profissional',
+    audience: 'Ideal para a maioria dos condomínios',
+    price: '199',
+    limits: 'Até 12 blocos · Até 250 unidades',
+    features: [
+      'Tudo do plano Essencial',
+      'Editor de contatos e edição rápida em lote',
+      'Personalização completa de nomes de blocos e APs',
+      'Implantação assistida pelo administrador',
+    ],
+    featured: true,
+  },
+  {
+    name: 'Enterprise',
+    audience: 'Para grandes residenciais e clubes',
+    price: '349',
+    limits: 'Até 16 blocos · Unidades ilimitadas',
+    features: [
+      'Tudo do plano Profissional',
+      'Múltiplos pontos de acesso na portaria',
+      'Suporte prioritário direto no WhatsApp',
+      'Configuração inicial da base de moradores',
+    ],
+    featured: false,
+  },
+];
 
 export const HomeOverview: React.FC = () => {
-  const navigate = useNavigate();
-
-  const [condominiums, setCondominiums] = useState<Condominium[]>([]);
-  const [selectedSlug, setSelectedSlug] = useState<string>('');
-
-  // Multi-tenant registration state
-  const [condName, setCondName] = useState<string>('');
-  const [blocksCount, setBlocksCount] = useState<number>(8);
-  const [blockNames, setBlockNames] = useState<string[]>(() => buildDefaultBlockNames(8));
-  const [unitPattern, setUnitPattern] = useState<UnitPattern>('16_padrao');
-  const [customUnitsText, setCustomUnitsText] = useState<string>(() =>
-    UNIT_PATTERNS['16_padrao'].join(', ')
+  const mainContactUrl = buildWhatsAppLink(
+    'Olá! Gostaria de conhecer o sistema PortaFácil e ativar para o meu condomínio.'
   );
-  const [pin, setPin] = useState<string>('1234');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [createdCond, setCreatedCond] = useState<Condominium | null>(null);
-
-  useEffect(() => {
-    const loadTenants = async () => {
-      const list = await dataService.getCondominiums();
-      setCondominiums(list);
-      const activeId = dataService.getActiveCondominiumId();
-      const active = list.find((c) => c.id === activeId) || list[0];
-      if (active) {
-        setSelectedSlug(active.slug);
-      }
-    };
-    loadTenants();
-  }, []);
-
-  const selectedCond =
-    condominiums.find((c) => c.slug === selectedSlug) || condominiums[0] || null;
-
-  const previewSlug = condName
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
-  const handleSelectTenant = (cond: Condominium) => {
-    setSelectedSlug(cond.slug);
-    dataService.setActiveCondominiumId(cond.id);
-  };
-
-  const parsedCustomUnits = parseUnitNumbers(customUnitsText);
-
-  const handleBlocksCountChange = (count: number) => {
-    setBlocksCount(count);
-    setBlockNames((prev) => buildDefaultBlockNames(count, prev));
-  };
-
-  const handleUnitPatternChange = (pattern: UnitPattern) => {
-    setUnitPattern(pattern);
-    setCustomUnitsText(UNIT_PATTERNS[pattern].join(', '));
-  };
-
-  const handleCreateCondominium = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    const trimmedName = condName.trim();
-    if (trimmedName.length < 3) {
-      setFormError('Informe o nome completo do condomínio.');
-      return;
-    }
-
-    const cleanPin = pin.trim();
-    if (cleanPin.length < 4 || !/^\d+$/.test(cleanPin)) {
-      setFormError('O PIN de acesso deve conter pelo menos 4 números.');
-      return;
-    }
-
-    if (parsedCustomUnits.length === 0) {
-      setFormError('Informe pelo menos um número de apartamento por bloco.');
-      return;
-    }
-
-    const cleanedBlockNames = blockNames.slice(0, blocksCount).map((name, idx) => {
-      const trimmed = name.trim();
-      return trimmed || DEFAULT_BLOCK_LETTERS[idx] || `${idx + 1}`;
-    });
-
-    setSubmitting(true);
-    try {
-      const created = await dataService.createCondominium({
-        name: trimmedName,
-        blocksCount,
-        unitPattern,
-        pin: cleanPin,
-        customBlockNames: cleanedBlockNames,
-        customUnitNumbers: parsedCustomUnits,
-      });
-
-      const updatedList = await dataService.getCondominiums();
-      setCondominiums(updatedList);
-      setSelectedSlug(created.slug);
-      setCreatedCond(created);
-      setCondName('');
-    } catch (err) {
-      console.error(err);
-      setFormError('Não foi possível cadastrar o condomínio. Tente novamente.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const openTotem = () => {
-    if (!selectedCond) return;
-    dataService.setActiveCondominiumId(selectedCond.id);
-    navigate(`/${selectedCond.slug}/totem`);
-  };
-
-  const openPortaria = () => {
-    if (!selectedCond) return;
-    dataService.setActiveCondominiumId(selectedCond.id);
-    navigate(`/${selectedCond.slug}/portaria`);
-  };
 
   return (
     <div className="flex-1 bg-slate-50 text-slate-900 w-full">
       {/* 1. HERO SECTION */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-14 sm:pt-20 sm:pb-20">
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-20 sm:pb-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-6">
             <p className="text-xs sm:text-sm font-semibold text-blue-600">
-              Sistema multi-condomínio para portarias
+              Gestão de entregas e delivery para condomínios
             </p>
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.1] text-balance">
-              Entregas organizadas na portaria, sem fila no tablet.
+              Entregas organizadas na portaria, aviso automático no WhatsApp.
             </h1>
             <p className="text-base sm:text-lg text-slate-600 max-w-xl leading-relaxed">
-              Cada condomínio cria seu ambiente em segundos. O entregador toca no bloco e apartamento, o morador responde no WhatsApp em até 30 segundos e a portaria acompanha tudo ao vivo.
+              O entregador seleciona o bloco e o apartamento no tablet da entrada, o morador recebe o link no WhatsApp e responde em até 30 segundos se está descendo ou se pode deixar na portaria.
             </p>
 
             <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-2">
               <a
-                href="#cadastro"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm sm:text-base transition-colors"
+                href={mainContactUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base transition-colors"
               >
-                <span>Cadastrar condomínio</span>
-                <ArrowRight className="w-4 h-4" />
+                <MessageCircle className="w-5 h-5 shrink-0" />
+                <span>Falar com o administrador no WhatsApp</span>
               </a>
               <a
-                href="#acessar"
-                className="inline-flex items-center justify-center px-4 py-3 text-sm font-semibold text-slate-700 hover:text-slate-950 transition-colors"
+                href="#planos"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-3 text-sm font-semibold text-slate-700 hover:text-slate-950 transition-colors"
               >
-                Já tenho cadastro · Acessar Totem ou Portaria
+                <span>Ver planos</span>
+                <ArrowRight className="w-4 h-4" />
               </a>
             </div>
           </div>
 
-          {/* Clean architectural status preview (single elevation, zero clutter) */}
+          {/* Live operational preview */}
           <div className="lg:col-span-5">
             <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                 <div>
-                  <p className="text-xs text-slate-500">Ambiente ativo</p>
+                  <p className="text-xs text-slate-500">Painel ao vivo da portaria</p>
                   <p className="text-sm font-bold text-slate-900">
-                    {selectedCond?.name || 'Residencial Jardim das Flores'}
+                    Confirmações em tempo real
                   </p>
                 </div>
                 <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {selectedCond?.blocks_count || 8} blocos
+                  WhatsApp integrado
                 </span>
               </div>
 
@@ -226,7 +139,7 @@ export const HomeOverview: React.FC = () => {
                     <span className="font-mono font-bold text-sm text-slate-900 tabular-nums">
                       A-04
                     </span>
-                    <span className="text-xs text-slate-500 ml-2">WhatsApp enviado</span>
+                    <span className="text-xs text-slate-500 ml-2">Link enviado no WhatsApp</span>
                   </div>
                   <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
                     Timer 30s
@@ -238,16 +151,19 @@ export const HomeOverview: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. HOW IT WORKS (3 NUMBERED STEPS) */}
+      {/* 2. HOW IT WORKS */}
       <section
         id="como-funciona"
-        className="border-t border-slate-200 bg-white py-14 sm:py-16"
+        className="border-t border-slate-200 bg-white py-16 sm:py-20"
       >
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl mb-10">
+          <div className="max-w-2xl mb-10 space-y-2">
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
               Fluxo direto em três etapas
             </h2>
+            <p className="text-sm sm:text-base text-slate-600">
+              Menos interfone tocando, menos fila de entregadores e controle claro de tudo que fica na guarita.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -255,351 +171,221 @@ export const HomeOverview: React.FC = () => {
               <p className="text-xs font-mono font-bold text-blue-600">01. Totem na entrada</p>
               <h3 className="text-lg font-bold text-slate-900">Sem cadastro de entregador</h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                O tablet abre direto nos blocos do condomínio. Em quatro toques a entrega ou delivery é registrada.
+                O tablet fica travado direto nos blocos do condomínio. Em poucos toques o entregador escolhe o apartamento e avisa o morador.
               </p>
             </div>
 
             <div className="border-t border-slate-200 pt-5 space-y-2">
               <p className="text-xs font-mono font-bold text-blue-600">02. Resposta em 30s</p>
-              <h3 className="text-lg font-bold text-slate-900">WhatsApp para o morador</h3>
+              <h3 className="text-lg font-bold text-slate-900">WhatsApp automático</h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                O morador escolhe entre descer para retirar ou deixar na portaria. Se não responder em 30 segundos, fica definida a portaria.
+                O morador recebe um link direto no WhatsApp para responder se está descendo ou se autoriza deixar na portaria. Sem resposta em 30 segundos, fica definido portaria.
               </p>
             </div>
 
             <div className="border-t border-slate-200 pt-5 space-y-2">
               <p className="text-xs font-mono font-bold text-blue-600">03. Painel da portaria</p>
-              <h3 className="text-lg font-bold text-slate-900">Baixa apenas do que ficou</h3>
+              <h3 className="text-lg font-bold text-slate-900">Baixa organizada</h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                O porteiro acompanha ao vivo quem está descendo e marca como retirada apenas as encomendas deixadas na guarita.
+                O porteiro acompanha tudo ao vivo em seu ambiente exclusivo e marca como retirada apenas as encomendas deixadas na portaria.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3. TENANT ACCESS: TOTEM & PORTARIA (NO SÍNDICO) */}
-      <section id="acessar" className="border-t border-slate-200 bg-slate-50 py-14 sm:py-16">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div className="space-y-1.5">
-              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-                Acessar Totem ou Portaria
-              </h2>
-              <p className="text-sm text-slate-600">
-                Selecione o condomínio para abrir o ambiente isolado de cada operação.
-              </p>
-            </div>
-
-            {condominiums.length > 0 && (
-              <div className="w-full md:w-80">
-                <label
-                  htmlFor="tenant-select"
-                  className="block text-xs font-semibold text-slate-600 mb-1.5"
-                >
-                  Condomínio selecionado
-                </label>
-                <div className="relative">
-                  <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
-                  <select
-                    id="tenant-select"
-                    value={selectedCond?.slug || ''}
-                    onChange={(e) => {
-                      const found = condominiums.find((c) => c.slug === e.target.value);
-                      if (found) handleSelectTenant(found);
-                    }}
-                    className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {condominiums.map((c) => (
-                      <option key={c.id} value={c.slug}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Totem Card */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-sm font-bold text-blue-600">
-                    <Tablet className="w-4 h-4" />
-                    <span>Totem de Entrada</span>
-                  </span>
-                  <span className="text-xs font-mono text-slate-400">
-                    /{selectedCond?.slug || 'totem'}/totem
-                  </span>
-                </div>
-                <h3 className="text-xl font-extrabold text-slate-900">
-                  Tela exclusiva para o tablet
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Abre travada diretamente nos blocos de {selectedCond?.name || 'seu condomínio'}, com lista ao vivo das confirmações e proteção por PIN no rodapé.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={openTotem}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition-colors"
-              >
-                <span>Abrir Totem</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Portaria Card */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Painel da Portaria</span>
-                  </span>
-                  <span className="text-xs font-mono text-slate-400">
-                    /{selectedCond?.slug || 'portaria'}/portaria
-                  </span>
-                </div>
-                <h3 className="text-xl font-extrabold text-slate-900">
-                  Operação, unidades e configurações
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Acompanhe entregas em tempo real, dê baixa nas encomendas deixadas na guarita, cadastre WhatsApp das unidades e gerencie o PIN do tablet.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={openPortaria}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition-colors"
-              >
-                <span>Abrir Portaria</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. MULTI-TENANT CONDOMINIUM SIGN-UP */}
-      <section id="cadastro" className="border-t border-slate-200 bg-white py-14 sm:py-20">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="space-y-2">
+      {/* 3. CAPABILITIES */}
+      <section id="recursos" className="border-t border-slate-200 bg-slate-50 py-16 sm:py-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="max-w-2xl space-y-2">
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Cadastrar novo condomínio
+              Ambiente exclusivo para cada condomínio
             </h2>
             <p className="text-sm sm:text-base text-slate-600">
-              Crie um ambiente próprio com blocos, apartamentos e links exclusivos de Totem e Portaria.
+              Cada condomínio opera de forma isolada, com seus próprios blocos, apartamentos, links e WhatsApp da portaria.
             </p>
           </div>
 
-          {createdCond && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="text-sm font-extrabold text-emerald-950">
-                    {createdCond.name} cadastrado com sucesso
-                  </p>
-                  <p className="text-xs text-emerald-800">
-                    Foram gerados {createdCond.blocks_count} blocos com{' '}
-                    {createdCond.units_per_block} apartamentos por bloco.
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => navigate(`/${createdCond.slug}/totem`)}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold transition-colors"
-                >
-                  Abrir Totem de {createdCond.name}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/${createdCond.slug}/portaria`)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition-colors"
-                >
-                  Abrir Portaria
-                </button>
-              </div>
-            </div>
-          )}
-
-          <form
-            onSubmit={handleCreateCondominium}
-            className="bg-slate-50 border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5"
-          >
-            <div>
-              <label
-                htmlFor="cond-name"
-                className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
-              >
-                Nome do condomínio
-              </label>
-              <input
-                id="cond-name"
-                type="text"
-                required
-                placeholder="Ex: Residencial Parque das Águas"
-                value={condName}
-                onChange={(e) => setCondName(e.target.value)}
-                className="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              {previewSlug && (
-                <p className="text-xs text-slate-500 mt-1.5 font-mono">
-                  Endereço exclusivo: /{previewSlug}/totem e /{previewSlug}/portaria
-                </p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="cond-blocks"
-                  className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
-                >
-                  Quantidade de blocos
-                </label>
-                <select
-                  id="cond-blocks"
-                  value={blocksCount}
-                  onChange={(e) => handleBlocksCountChange(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {Array.from({ length: 16 }, (_, idx) => idx + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? 'bloco' : 'blocos'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cond-units"
-                  className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
-                >
-                  Modelo inicial de APs
-                </label>
-                <select
-                  id="cond-units"
-                  value={unitPattern}
-                  onChange={(e) => handleUnitPatternChange(e.target.value as UnitPattern)}
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  <option value="16_padrao">16 por bloco (01–04 a 31–34)</option>
-                  <option value="12_padrao">12 por bloco (01–04 a 21–24)</option>
-                  <option value="8_padrao">8 por bloco (01–04 a 11–14)</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cond-pin"
-                  className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
-                >
-                  PIN do tablet (4+ dígitos)
-                </label>
-                <input
-                  id="cond-pin"
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  minLength={4}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-            </div>
-
-            {/* Editable block names */}
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs sm:text-sm font-semibold text-slate-800">
-                  Nomes dos blocos (editável)
-                </label>
-                <span className="text-xs text-slate-500">Ex.: A, B, Torre 1, Bloco Norte</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {blockNames.slice(0, blocksCount).map((bName, idx) => (
-                  <input
-                    key={idx}
-                    type="text"
-                    aria-label={`Nome do bloco ${idx + 1}`}
-                    value={bName}
-                    onChange={(e) => {
-                      const next = [...blockNames];
-                      next[idx] = e.target.value;
-                      setBlockNames(next);
-                    }}
-                    placeholder={`Bloco ${idx + 1}`}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                ))}
-              </div>
-            </div>
-
-            {/* Editable apartment numbers per block */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="cond-custom-units"
-                  className="text-xs sm:text-sm font-semibold text-slate-800"
-                >
-                  Números dos apartamentos por bloco (editável)
-                </label>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {parsedCustomUnits.length} por bloco · {parsedCustomUnits.length * blocksCount}{' '}
-                  no total
-                </span>
-              </div>
-              <textarea
-                id="cond-custom-units"
-                rows={2}
-                value={customUnitsText}
-                onChange={(e) => setCustomUnitsText(e.target.value)}
-                placeholder="Ex: 01, 02, 03, 04, 11, 12, 13, 14, 21, 22, 23, 24, 31, 32, 33, 34"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              <p className="text-xs text-slate-500">
-                Separe os números por vírgula ou espaço. Depois do cadastro, você pode editar cada nome e WhatsApp na aba Unidades da Portaria.
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-3">
+              <Tablet className="w-5 h-5 text-blue-600" />
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Totem travado por PIN
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Tela dedicada para tablet na entrada, exibindo os blocos, apartamentos e a lista ao vivo das entregas em andamento sem menu de navegação.
               </p>
             </div>
 
-            {formError && (
-              <p className="text-xs font-semibold text-red-600">{formError}</p>
-            )}
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-3">
+              <QrCode className="w-5 h-5 text-emerald-600" />
+              <h3 className="text-lg font-extrabold text-slate-900">
+                WhatsApp da portaria via QR Code
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                A própria portaria conecta seu WhatsApp escaneando o QR Code dentro do painel. Os moradores não precisam instalar aplicativo nem escanear nada.
+              </p>
+            </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-sm sm:text-base transition-colors"
-            >
-              {submitting ? 'Criando ambiente...' : 'Criar ambiente do condomínio'}
-            </button>
-          </form>
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-3">
+              <Users className="w-5 h-5 text-blue-600" />
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Editor rápido de moradores e contatos
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Atualize nomes de blocos, números de apartamentos e WhatsApp dos moradores em lote ou individualmente em segundos.
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-3">
+              <ShieldCheck className="w-5 h-5 text-slate-900" />
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Implantação rápida e assistida
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Nosso administrador cria o ambiente personalizado do seu condomínio e entrega os links prontos para o tablet e para a guarita.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* 5. QUIET FOOTER */}
-      <footer className="border-t border-slate-200 bg-slate-50 py-8">
+      {/* 4. PRICING PLANS */}
+      <section id="planos" className="border-t border-slate-200 bg-white py-16 sm:py-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="max-w-2xl space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+              Planos para o tamanho do seu condomínio
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600">
+              Sem taxa de instalação complicada. Fale com o administrador para ativar o ambiente do seu condomínio hoje mesmo.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {PLANS.map((plan) => {
+              const planWhatsAppUrl = buildWhatsAppLink(
+                `Olá! Tenho interesse no plano ${plan.name} do PortaFácil para o meu condomínio.`
+              );
+              return (
+                <div
+                  key={plan.name}
+                  className={`rounded-2xl p-6 sm:p-7 flex flex-col justify-between space-y-6 border ${
+                    plan.featured
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-900 border-slate-200'
+                  }`}
+                >
+                  <div className="space-y-4">
+                    <div>
+                      <p
+                        className={`text-xs font-semibold ${
+                          plan.featured ? 'text-blue-400' : 'text-blue-600'
+                        }`}
+                      >
+                        {plan.audience}
+                      </p>
+                      <h3 className="text-xl font-extrabold mt-1">{plan.name}</h3>
+                    </div>
+
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-sm font-semibold opacity-75">R$</span>
+                      <span className="text-4xl font-extrabold font-mono tabular-nums">
+                        {plan.price}
+                      </span>
+                      <span className="text-xs opacity-75">/mês</span>
+                    </div>
+
+                    <p
+                      className={`text-xs font-mono pb-4 border-b ${
+                        plan.featured
+                          ? 'text-slate-300 border-slate-800'
+                          : 'text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {plan.limits}
+                    </p>
+
+                    <ul className="space-y-2.5 text-sm">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2.5">
+                          <Check
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              plan.featured ? 'text-emerald-400' : 'text-emerald-600'
+                            }`}
+                          />
+                          <span className={plan.featured ? 'text-slate-200' : 'text-slate-700'}>
+                            {feat}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <a
+                    href={planWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold text-sm transition-colors ${
+                      plan.featured
+                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white'
+                    }`}
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>Contratar pelo WhatsApp</span>
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. DIRECT ADMIN WHATSAPP CTA */}
+      <section className="border-t border-slate-200 bg-slate-50 py-14 sm:py-16">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-5">
+          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 text-balance">
+            Quer ativar o PortaFácil no seu condomínio?
+          </h2>
+          <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto">
+            Converse diretamente com o administrador do sistema pelo WhatsApp para tirar dúvidas, ver uma demonstração e liberar o acesso exclusivo da sua portaria.
+          </p>
+          <div className="pt-1">
+            <a
+              href={mainContactUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base transition-colors"
+            >
+              <MessageCircle className="w-5 h-5 shrink-0" />
+              <span>Contatar administrador no WhatsApp</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. QUIET FOOTER (NO SUPER ADMIN ACCESS) */}
+      <footer className="border-t border-slate-200 bg-white py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <span className="font-semibold text-slate-700">PortaFácil Entregas</span>
           <div className="flex items-center gap-6">
             <a href="#como-funciona" className="hover:text-slate-900">
               Como funciona
             </a>
-            <a href="#acessar" className="hover:text-slate-900">
-              Totem e Portaria
+            <a href="#recursos" className="hover:text-slate-900">
+              Recursos
             </a>
-            <a href="#cadastro" className="hover:text-slate-900">
-              Cadastrar condomínio
+            <a href="#planos" className="hover:text-slate-900">
+              Planos
+            </a>
+            <a
+              href={mainContactUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-emerald-700 font-semibold text-slate-700"
+            >
+              WhatsApp Comercial
             </a>
           </div>
         </div>
