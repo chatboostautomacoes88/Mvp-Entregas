@@ -1,0 +1,699 @@
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { Condominium, Block, Unit, Delivery, DeliveryStatus } from '../types';
+import { notificationService } from './notificationService';
+
+const TENANTS_STORAGE_KEY = 'portafacil_tenants_v1';
+const ACTIVE_TENANT_STORAGE_KEY = 'portafacil_active_tenant_id_v1';
+const BLOCKS_STORAGE_KEY = 'portafacil_blocks_v1';
+const UNITS_STORAGE_KEY = 'portafacil_units_v3';
+const DELIVERIES_STORAGE_KEY = 'portafacil_deliveries_v4';
+const LIVE_CHANNEL_NAME = 'portafacil_deliveries_live';
+
+export const AUTO_LEAVE_AT_GATE_MS = 30000;
+
+export type UnitPattern = '16_padrao' | '12_padrao' | '8_padrao';
+
+const UNIT_PATTERNS: Record<UnitPattern, string[]> = {
+  '16_padrao': [
+    '01', '02', '03', '04',
+    '11', '12', '13', '14',
+    '21', '22', '23', '24',
+    '31', '32', '33', '34',
+  ],
+  '12_padrao': [
+    '01', '02', '03', '04',
+    '11', '12', '13', '14',
+    '21', '22', '23', '24',
+  ],
+  '8_padrao': [
+    '01', '02', '03', '04',
+    '11', '12', '13', '14',
+  ],
+};
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVXWYZ'.split('');
+
+const DEMO_CONDOMINIUM: Condominium = {
+  id: 'd3b07384-d113-4ec2-a799-967a99f18730',
+  slug: 'jardim-das-flores',
+  name: 'Residencial Jardim das Flores',
+  pin: '1234',
+  blocks_count: 8,
+  units_per_block: 16,
+  created_at: new Date().toISOString(),
+};
+
+function generateBlocksForTenant(condominiumId: string, blocksCount: number): Block[] {
+  const safeCount = Math.max(1, Math.min(16, blocksCount));
+  const now = new Date().toISOString();
+  return Array.from({ length: safeCount }, (_, idx) => {
+    const name = ALPHABET[idx] || `${idx + 1}`;
+    return {
+      id: `block-${condominiumId}-${name}`,
+      condominium_id: condominiumId,
+      name,
+      active: true,
+      created_at: now,
+    };
+  });
+}
+
+function generateUnitsForBlocks(
+  condominiumId: string,
+  blocks: Block[],
+  pattern: UnitPattern = '16_padrao'
+): Unit[] {
+  const numbers = UNIT_PATTERNS[pattern] || UNIT_PATTERNS['16_padrao'];
+  const now = new Date().toISOString();
+  const list: Unit[] = [];
+
+  blocks.forEach((block) => {
+    numbers.forEach((numStr) => {
+      list.push({
+        id: `unit-${condominiumId}-${block.name.toLowerCase()}-${numStr}`,
+        condominium_id: condominiumId,
+        block_id: block.id,
+        number: numStr,
+        resident_name: `Morador ${block.name}-${numStr}`,
+        whatsapp: `+551199999${block.name.charCodeAt(0)}${numStr}`,
+        active: true,
+        created_at: now,
+      });
+    });
+  });
+
+  return list;
+}
+
+const DEMO_BLOCKS: Block[] = generateBlocksForTenant(DEMO_CONDOMINIUM.id, 8);
+const INITIAL_DEMO_UNITS: Unit[] = generateUnitsForBlocks(
+  DEMO_CONDOMINIUM.id,
+  DEMO_BLOCKS,
+  '16_padrao'
+);
+
+const DEMO_DELIVERIES: Delivery[] = [
+  {
+    id: 'del-demo-1',
+    condominium_id: DEMO_CONDOMINIUM.id,
+    unit_id: `unit-${DEMO_CONDOMINIUM.id}-g-34`,
+    status: 'Morador descendo',
+    carrier: 'Delivery',
+    created_at: new Date(Date.now() - 1000 * 60 * 3).toISOString(),
+    received_at: new Date(Date.now() - 1000 * 60 * 3).toISOString(),
+    resident_responded_at: new Date(Date.now() - 1000 * 60 * 1).toISOString(),
+    units: {
+      ...INITIAL_DEMO_UNITS.find((u) => u.number === '34' && u.block_id.endsWith('-G'))!,
+      blocks: DEMO_BLOCKS.find((b) => b.name === 'G')!,
+    },
+  },
+  {
+    id: 'del-demo-2',
+    condominium_id: DEMO_CONDOMINIUM.id,
+    unit_id: `unit-${DEMO_CONDOMINIUM.id}-a-01`,
+    status: 'Deixar na portaria',
+    carrier: 'Delivery',
+    created_at: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
+    received_at: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
+    units: {
+      ...INITIAL_DEMO_UNITS.find((u) => u.number === '01' && u.block_id.endsWith('-A'))!,
+      blocks: DEMO_BLOCKS.find((b) => b.name === 'A')!,
+    },
+  },
+  {
+    id: 'del-demo-3',
+    condominium_id: DEMO_CONDOMINIUM.id,
+    unit_id: `unit-${DEMO_CONDOMINIUM.id}-b-11`,
+    status: 'Deixar na portaria',
+    carrier: 'Entrega',
+    created_at: new Date(Date.now() - 1000 * 60 * 25).toISOString(),
+    received_at: new Date(Date.now() - 1000 * 60 * 25).toISOString(),
+    resident_responded_at: new Date(Date.now() - 1000 * 60 * 22).toISOString(),
+    units: {
+      ...INITIAL_DEMO_UNITS.find((u) => u.number === '11' && u.block_id.endsWith('-B'))!,
+      blocks: DEMO_BLOCKS.find((b) => b.name === 'B')!,
+    },
+  },
+];
+
+function slugify(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function readLocalTenants(): Condominium[] {
+  const saved = localStorage.getItem(TENANTS_STORAGE_KEY);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify([DEMO_CONDOMINIUM]));
+  return [DEMO_CONDOMINIUM];
+}
+
+function readLocalBlocks(): Block[] {
+  const saved = localStorage.getItem(BLOCKS_STORAGE_KEY);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  localStorage.setItem(BLOCKS_STORAGE_KEY, JSON.stringify(DEMO_BLOCKS));
+  return DEMO_BLOCKS;
+}
+
+function readLocalUnits(): Unit[] {
+  const saved = localStorage.getItem(UNITS_STORAGE_KEY);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  localStorage.setItem(UNITS_STORAGE_KEY, JSON.stringify(INITIAL_DEMO_UNITS));
+  return INITIAL_DEMO_UNITS;
+}
+
+function readLocalDeliveries(): Delivery[] {
+  const saved = localStorage.getItem(DELIVERIES_STORAGE_KEY);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(DEMO_DELIVERIES));
+  return DEMO_DELIVERIES;
+}
+
+function broadcastLiveChange() {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('BroadcastChannel' in window) {
+      const ch = new BroadcastChannel(LIVE_CHANNEL_NAME);
+      ch.postMessage({ updatedAt: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // Ignore BroadcastChannel restriction
+  }
+}
+
+function isPendingStatus(status: string): boolean {
+  return status === 'Aguardando resposta' || status === 'Aguardando';
+}
+
+function applyAutoGateTimeout(list: Delivery[]): {
+  deliveries: Delivery[];
+  expiredIds: string[];
+} {
+  const now = Date.now();
+  const expiredIds: string[] = [];
+
+  const deliveries = list.map((d) => {
+    if (isPendingStatus(d.status)) {
+      const elapsed = now - new Date(d.created_at).getTime();
+      if (elapsed >= AUTO_LEAVE_AT_GATE_MS) {
+        expiredIds.push(d.id);
+        return {
+          ...d,
+          status: 'Deixar na portaria' as DeliveryStatus,
+        };
+      }
+    }
+    return d;
+  });
+
+  return { deliveries, expiredIds };
+}
+
+export interface CreateDeliveryPayload {
+  condominiumId: string;
+  unitId: string;
+  carrier: string;
+}
+
+export interface CreateCondominiumPayload {
+  name: string;
+  blocksCount: number;
+  unitPattern: UnitPattern;
+  pin: string;
+}
+
+export const dataService = {
+  getActiveCondominiumId(): string {
+    return localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY) || DEMO_CONDOMINIUM.id;
+  },
+
+  setActiveCondominiumId(condominiumId: string): void {
+    localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, condominiumId);
+    broadcastLiveChange();
+  },
+
+  async getCondominiums(): Promise<Condominium[]> {
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('condominiums')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (data && !error && data.length > 0) {
+          return data.map((c: any) => ({
+            ...c,
+            slug: c.slug || slugify(c.name),
+          }));
+        }
+      } catch (e) {
+        console.warn('Supabase fetch condominiums failed, falling back locally:', e);
+      }
+    }
+    return readLocalTenants();
+  },
+
+  async getCondominiumBySlug(slug: string): Promise<Condominium | null> {
+    const cleanSlug = slugify(slug);
+    const all = await this.getCondominiums();
+    return all.find((c) => c.slug === cleanSlug || c.id === slug) || null;
+  },
+
+  async getCondominium(slugOrId?: string): Promise<Condominium> {
+    const all = await this.getCondominiums();
+    if (slugOrId) {
+      const found =
+        all.find((c) => c.slug === slugOrId || c.id === slugOrId) ||
+        all.find((c) => c.slug === slugify(slugOrId));
+      if (found) return found;
+    }
+    const activeId = this.getActiveCondominiumId();
+    return all.find((c) => c.id === activeId) || all[0] || DEMO_CONDOMINIUM;
+  },
+
+  async createCondominium(payload: CreateCondominiumPayload): Promise<Condominium> {
+    const existing = readLocalTenants();
+    const baseSlug = slugify(payload.name) || `condominio-${Date.now()}`;
+    let finalSlug = baseSlug;
+    let counter = 2;
+    while (existing.some((c) => c.slug === finalSlug)) {
+      finalSlug = `${baseSlug}-${counter}`;
+      counter += 1;
+    }
+
+    const now = new Date().toISOString();
+    const newId = `cond-${Date.now()}`;
+    const safePin = payload.pin.trim().length >= 4 ? payload.pin.trim() : '1234';
+    const blocksCount = Math.max(1, Math.min(16, payload.blocksCount));
+    const unitNumbers = UNIT_PATTERNS[payload.unitPattern] || UNIT_PATTERNS['16_padrao'];
+
+    const newCond: Condominium = {
+      id: newId,
+      slug: finalSlug,
+      name: payload.name.trim(),
+      pin: safePin,
+      blocks_count: blocksCount,
+      units_per_block: unitNumbers.length,
+      created_at: now,
+    };
+
+    const newBlocks = generateBlocksForTenant(newId, blocksCount);
+    const newUnits = generateUnitsForBlocks(newId, newBlocks, payload.unitPattern);
+
+    localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify([newCond, ...existing]));
+    localStorage.setItem(
+      BLOCKS_STORAGE_KEY,
+      JSON.stringify([...readLocalBlocks(), ...newBlocks])
+    );
+    localStorage.setItem(
+      UNITS_STORAGE_KEY,
+      JSON.stringify([...readLocalUnits(), ...newUnits])
+    );
+    this.setActiveCondominiumId(newId);
+    broadcastLiveChange();
+
+    return newCond;
+  },
+
+  async getBlocks(condominiumId: string): Promise<Block[]> {
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('blocks')
+          .select('*')
+          .eq('condominium_id', condominiumId)
+          .eq('active', true)
+          .order('name');
+        if (data && !error && data.length > 0) return data;
+      } catch (e) {
+        console.warn('Supabase fetch blocks failed, falling back locally:', e);
+      }
+    }
+    return readLocalBlocks().filter((b) => b.condominium_id === condominiumId && b.active);
+  },
+
+  async getUnits(condominiumId: string, blockId?: string): Promise<Unit[]> {
+    if (isSupabaseConfigured()) {
+      try {
+        let query = supabase
+          .from('units')
+          .select('*')
+          .eq('condominium_id', condominiumId)
+          .eq('active', true);
+        if (blockId) {
+          query = query.eq('block_id', blockId);
+        }
+        const { data, error } = await query.order('number');
+        if (data && !error && data.length > 0) return data;
+      } catch (e) {
+        console.warn('Supabase fetch units failed, falling back locally:', e);
+      }
+    }
+    let units = readLocalUnits().filter((u) => u.condominium_id === condominiumId && u.active);
+    if (blockId) {
+      units = units.filter((u) => u.block_id === blockId);
+    }
+    return units;
+  },
+
+  async getDeliveries(condominiumId: string): Promise<Delivery[]> {
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('deliveries')
+          .select(`
+            *,
+            units (
+              *,
+              blocks (*)
+            )
+          `)
+          .eq('condominium_id', condominiumId)
+          .order('created_at', { ascending: false });
+        if (data && !error) {
+          const { deliveries, expiredIds } = applyAutoGateTimeout(data);
+          if (expiredIds.length > 0) {
+            await supabase
+              .from('deliveries')
+              .update({ status: 'Deixar na portaria' })
+              .in('id', expiredIds);
+            broadcastLiveChange();
+          }
+          return deliveries;
+        }
+      } catch (e) {
+        console.warn('Supabase fetch deliveries failed, falling back locally:', e);
+      }
+    }
+
+    const all = readLocalDeliveries();
+    const { deliveries, expiredIds } = applyAutoGateTimeout(all);
+    if (expiredIds.length > 0) {
+      localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(deliveries));
+      broadcastLiveChange();
+    }
+    return deliveries.filter((d) => d.condominium_id === condominiumId);
+  },
+
+  async getDeliveryById(deliveryId: string): Promise<Delivery | null> {
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('deliveries')
+          .select(`
+            *,
+            units (
+              *,
+              blocks (*)
+            )
+          `)
+          .eq('id', deliveryId)
+          .single();
+        if (data && !error) {
+          const { deliveries, expiredIds } = applyAutoGateTimeout([data]);
+          if (expiredIds.length > 0) {
+            await supabase
+              .from('deliveries')
+              .update({ status: 'Deixar na portaria' })
+              .in('id', expiredIds);
+            broadcastLiveChange();
+          }
+          return deliveries[0];
+        }
+      } catch (e) {
+        console.warn('Supabase fetch delivery by id failed, checking local storage:', e);
+      }
+    }
+
+    const all = readLocalDeliveries();
+    const { deliveries, expiredIds } = applyAutoGateTimeout(all);
+    if (expiredIds.length > 0) {
+      localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(deliveries));
+      broadcastLiveChange();
+    }
+    return deliveries.find((d) => d.id === deliveryId) || null;
+  },
+
+  async createDelivery(payload: CreateDeliveryPayload): Promise<Delivery> {
+    const { condominiumId, unitId, carrier } = payload;
+    const now = new Date().toISOString();
+
+    const unitsList = await this.getUnits(condominiumId);
+    const unit = unitsList.find((u) => u.id === unitId);
+    const blocksList = await this.getBlocks(condominiumId);
+    const block = unit ? blocksList.find((b) => b.id === unit.block_id) : undefined;
+
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('deliveries')
+          .insert({
+            condominium_id: condominiumId,
+            unit_id: unitId,
+            status: 'Aguardando resposta',
+            carrier: carrier || 'Entrega',
+            created_at: now,
+            received_at: now,
+          })
+          .select(`
+            *,
+            units (
+              *,
+              blocks (*)
+            )
+          `)
+          .single();
+
+        if (data && !error) {
+          await notificationService.sendDeliveryNotification(data);
+          broadcastLiveChange();
+          return data;
+        }
+      } catch (e) {
+        console.warn('Supabase create delivery failed, saving locally:', e);
+      }
+    }
+
+    const newDelivery: Delivery = {
+      id: `del-${Date.now()}`,
+      condominium_id: condominiumId,
+      unit_id: unitId,
+      status: 'Aguardando resposta',
+      carrier: carrier || 'Entrega',
+      created_at: now,
+      received_at: now,
+      units: unit && block ? { ...unit, blocks: block } : undefined,
+    };
+
+    const allDeliveries = readLocalDeliveries();
+    const updated = [newDelivery, ...allDeliveries].slice(0, 300);
+    localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(updated));
+    broadcastLiveChange();
+
+    await notificationService.sendDeliveryNotification(newDelivery);
+
+    return newDelivery;
+  },
+
+  async updateDeliveryStatus(deliveryId: string, status: DeliveryStatus): Promise<Delivery | null> {
+    const now = new Date().toISOString();
+    const isResidentResponse =
+      status === 'Morador descendo' || status === 'Deixar na portaria';
+
+    if (isSupabaseConfigured()) {
+      try {
+        const updateData: Record<string, string> = { status };
+        if (isResidentResponse) {
+          updateData.resident_responded_at = now;
+        }
+        if (status === 'Retirada') {
+          updateData.withdrawn_at = now;
+        }
+        const { data, error } = await supabase
+          .from('deliveries')
+          .update(updateData)
+          .eq('id', deliveryId)
+          .select(`
+            *,
+            units (
+              *,
+              blocks (*)
+            )
+          `)
+          .single();
+        if (!error) {
+          broadcastLiveChange();
+          return data;
+        }
+      } catch (e) {
+        console.warn('Supabase update status failed, updating local storage:', e);
+      }
+    }
+
+    const all = readLocalDeliveries();
+    let updatedItem: Delivery | null = null;
+    const updated = all.map((d) => {
+      if (d.id === deliveryId) {
+        updatedItem = {
+          ...d,
+          status,
+          resident_responded_at: isResidentResponse ? now : d.resident_responded_at,
+          withdrawn_at: status === 'Retirada' ? now : d.withdrawn_at,
+        };
+        return updatedItem;
+      }
+      return d;
+    });
+    localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(updated));
+    broadcastLiveChange();
+    return updatedItem;
+  },
+
+  subscribeToDeliveries(onUpdate: () => void): () => void {
+    let channel: BroadcastChannel | null = null;
+
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      try {
+        channel = new BroadcastChannel(LIVE_CHANNEL_NAME);
+        channel.onmessage = () => {
+          onUpdate();
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === DELIVERIES_STORAGE_KEY ||
+        e.key === TENANTS_STORAGE_KEY ||
+        e.key === ACTIVE_TENANT_STORAGE_KEY
+      ) {
+        onUpdate();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    const supabaseChannel = isSupabaseConfigured()
+      ? supabase
+          .channel(`deliveries-live-${Math.random().toString(36).slice(2, 8)}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'deliveries' },
+            () => {
+              onUpdate();
+            }
+          )
+          .subscribe()
+      : null;
+
+    return () => {
+      if (channel) channel.close();
+      window.removeEventListener('storage', handleStorage);
+      if (supabaseChannel) {
+        supabase.removeChannel(supabaseChannel);
+      }
+    };
+  },
+
+  async addUnit(unitData: Omit<Unit, 'id' | 'created_at'>): Promise<Unit> {
+    const now = new Date().toISOString();
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase.from('units').insert(unitData).select().single();
+        if (data && !error) return data;
+      } catch (e) {
+        console.warn('Supabase add unit failed:', e);
+      }
+    }
+    const newUnit: Unit = {
+      id: `unit-${unitData.condominium_id}-${Date.now()}`,
+      ...unitData,
+      created_at: now,
+    };
+    const current = readLocalUnits();
+    localStorage.setItem(UNITS_STORAGE_KEY, JSON.stringify([...current, newUnit]));
+    return newUnit;
+  },
+
+  async removeUnit(unitId: string): Promise<void> {
+    if (isSupabaseConfigured()) {
+      try {
+        await supabase.from('units').update({ active: false }).eq('id', unitId);
+        return;
+      } catch (e) {
+        console.warn('Supabase remove unit failed:', e);
+      }
+    }
+    const current = readLocalUnits();
+    const updated = current.map((u) => (u.id === unitId ? { ...u, active: false } : u));
+    localStorage.setItem(UNITS_STORAGE_KEY, JSON.stringify(updated));
+  },
+
+  async addBlock(blockData: Omit<Block, 'id' | 'created_at'>): Promise<Block> {
+    const now = new Date().toISOString();
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase.from('blocks').insert(blockData).select().single();
+        if (data && !error) return data;
+      } catch (e) {
+        console.warn('Supabase add block failed:', e);
+      }
+    }
+    const newBlock: Block = {
+      id: `block-${blockData.condominium_id}-${Date.now()}`,
+      ...blockData,
+      created_at: now,
+    };
+    const current = readLocalBlocks();
+    localStorage.setItem(BLOCKS_STORAGE_KEY, JSON.stringify([...current, newBlock]));
+    return newBlock;
+  },
+
+  getTenantPin(condominiumId?: string): string {
+    const targetId = condominiumId || this.getActiveCondominiumId();
+    const tenants = readLocalTenants();
+    const found = tenants.find((c) => c.id === targetId);
+    return found?.pin || localStorage.getItem('portafacil_sindico_pin') || '1234';
+  },
+
+  setTenantPin(condominiumId: string, pin: string): void {
+    const clean = pin.trim();
+    if (clean.length < 4) return;
+    const tenants = readLocalTenants();
+    const updated = tenants.map((c) => (c.id === condominiumId ? { ...c, pin: clean } : c));
+    localStorage.setItem(TENANTS_STORAGE_KEY, JSON.stringify(updated));
+  },
+};

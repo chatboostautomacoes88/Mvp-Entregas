@@ -1,0 +1,6 @@
+{
+  "name": "PortaFácil Entregas",
+  "description": "MVP de sistema para agilizar a chegada de entregadores em condomínios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

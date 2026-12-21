@@ -1,0 +1,881 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { dataService, AUTO_LEAVE_AT_GATE_MS } from '../services/dataService';
+import { Condominium, Delivery, DeliveryStatus, Unit, Block } from '../types';
+import {
+  Package,
+  Clock,
+  CheckCircle,
+  Search,
+  RefreshCw,
+  Plus,
+  Building2,
+  User,
+  Phone,
+  Shield,
+  Trash2,
+  X,
+  Link2,
+  Copy,
+  Check,
+  ExternalLink,
+  KeyRound,
+  ArrowDownCircle,
+  ShieldCheck,
+} from 'lucide-react';
+
+export const AdminDashboard: React.FC = () => {
+  const navigate = useNavigate();
+  const { slug } = useParams<{ slug?: string }>();
+
+  const [condominium, setCondominium] = useState<Condominium | null>(null);
+  const [condominiums, setCondominiums] = useState<Condominium[]>([]);
+  const [condominiumId, setCondominiumId] = useState<string>('d3b07384-d113-4ec2-a799-967a99f18730');
+  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [blockFilter, setBlockFilter] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'units' | 'routes'>('deliveries');
+
+  // Routes & PIN management
+  const [copiedRoute, setCopiedRoute] = useState<string | null>(null);
+  const [tenantPin, setTenantPin] = useState<string>('1234');
+  const [pinSavedMsg, setPinSavedMsg] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // New Unit modal state
+  const [showNewUnitModal, setShowNewUnitModal] = useState<boolean>(false);
+  const [newBlockId, setNewBlockId] = useState<string>('');
+  const [newNumber, setNewNumber] = useState<string>('');
+  const [newResident, setNewResident] = useState<string>('');
+  const [newWhatsapp, setNewWhatsapp] = useState<string>('');
+
+  const loadDeliveries = useCallback(async (condId?: string) => {
+    try {
+      const fetched = await dataService.getDeliveries(condId || condominiumId);
+      setDeliveries(fetched);
+    } catch (err) {
+      console.error(err);
+    }
+  }, [condominiumId]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [cond, allConds] = await Promise.all([
+        dataService.getCondominium(slug),
+        dataService.getCondominiums(),
+      ]);
+      setCondominium(cond);
+      setCondominiums(allConds);
+      setCondominiumId(cond.id);
+      setTenantPin(dataService.getTenantPin(cond.id));
+      dataService.setActiveCondominiumId(cond.id);
+
+      const [fetchedDeliveries, fetchedUnits, fetchedBlocks] = await Promise.all([
+        dataService.getDeliveries(cond.id),
+        dataService.getUnits(cond.id),
+        dataService.getBlocks(cond.id),
+      ]);
+
+      setDeliveries(fetchedDeliveries);
+      setUnits(fetchedUnits);
+      setBlocks(fetchedBlocks);
+      if (fetchedBlocks.length > 0) {
+        setNewBlockId(fetchedBlocks[0].id);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!condominiumId) return;
+    const unsubscribe = dataService.subscribeToDeliveries(() => {
+      setNowMs(Date.now());
+      loadDeliveries(condominiumId);
+    });
+    const poll = window.setInterval(() => {
+      setNowMs(Date.now());
+      loadDeliveries(condominiumId);
+    }, 1000);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(poll);
+    };
+  }, [condominiumId, loadDeliveries]);
+
+  const handleToggleStatus = async (delivery: Delivery) => {
+    const nextStatus: DeliveryStatus =
+      delivery.status === 'Retirada' ? 'Deixar na portaria' : 'Retirada';
+    await dataService.updateDeliveryStatus(delivery.id, nextStatus);
+    await loadDeliveries(condominiumId);
+  };
+
+  const handleCreateUnit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newNumber.trim()) return;
+
+    try {
+      await dataService.addUnit({
+        condominium_id: condominiumId,
+        block_id: newBlockId,
+        number: newNumber.trim(),
+        resident_name: newResident.trim() || undefined,
+        whatsapp: newWhatsapp.trim() || undefined,
+        active: true,
+      });
+
+      setNewNumber('');
+      setNewResident('');
+      setNewWhatsapp('');
+      setShowNewUnitModal(false);
+      await loadData();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleRemoveUnit = async (unitId: string) => {
+    await dataService.removeUnit(unitId);
+    await loadData();
+  };
+
+  const normalizeStatus = (status: string): DeliveryStatus => {
+    if (status === 'Aguardando') return 'Aguardando resposta';
+    return status as DeliveryStatus;
+  };
+
+  // Calculations
+  const comingDownCount = deliveries.filter(
+    (d) => normalizeStatus(d.status) === 'Morador descendo'
+  ).length;
+  const pendingCount = deliveries.filter((d) => {
+    const s = normalizeStatus(d.status);
+    return s === 'Aguardando resposta' || s === 'Deixar na portaria';
+  }).length;
+  const withdrawnCount = deliveries.filter((d) => normalizeStatus(d.status) === 'Retirada').length;
+
+  // Filtered deliveries
+  const filteredDeliveries = deliveries.filter((d) => {
+    const normalized = normalizeStatus(d.status);
+    const matchesStatus = statusFilter === 'all' || normalized === statusFilter;
+    const unitText = d.units ? `${d.units.blocks?.name}-${d.units.number}` : '';
+    const carrierText = d.carrier || '';
+    const query = searchQuery.toLowerCase();
+    const matchesSearch =
+      unitText.toLowerCase().includes(query) || carrierText.toLowerCase().includes(query);
+    return matchesStatus && matchesSearch;
+  });
+
+  // Filtered units
+  const filteredUnits = units.filter((u) => {
+    if (blockFilter !== 'all' && u.block_id !== blockFilter) return false;
+    return true;
+  });
+
+  const renderStatusLabel = (delivery: Delivery) => {
+    const status = normalizeStatus(delivery.status);
+    if (status === 'Morador descendo') {
+      return (
+        <span className="inline-flex items-center space-x-1.5 text-xs font-extrabold text-blue-700">
+          <ArrowDownCircle className="w-4 h-4 flex-shrink-0" />
+          <span>Morador descendo</span>
+        </span>
+      );
+    }
+    if (status === 'Deixar na portaria') {
+      return (
+        <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-amber-700">
+          <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+          <span>Deixar na portaria</span>
+        </span>
+      );
+    }
+    if (status === 'Retirada') {
+      return (
+        <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-emerald-700">
+          <CheckCircle className="w-4 h-4 flex-shrink-0" />
+          <span>Retirada</span>
+        </span>
+      );
+    }
+    const remainingSec = Math.max(
+      0,
+      Math.ceil((new Date(delivery.created_at).getTime() + AUTO_LEAVE_AT_GATE_MS - nowMs) / 1000)
+    );
+    return (
+      <span className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600">
+        <Clock className="w-4 h-4 text-amber-500 flex-shrink-0" />
+        <span>WhatsApp enviado · {remainingSec}s</span>
+      </span>
+    );
+  };
+
+  const tenantSlug = condominium?.slug || 'jardim-das-flores';
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-12 w-full max-w-full overflow-x-hidden">
+      {/* Header Banner */}
+      <div className="bg-slate-900 text-white shadow">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+          <div className="min-w-0 w-full lg:w-auto">
+            <div className="flex items-center space-x-1.5 text-xs sm:text-sm font-semibold mb-1 text-blue-400">
+              <Shield className="w-4 h-4 flex-shrink-0" />
+              <span>Painel da Portaria · Ao vivo</span>
+            </div>
+            <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight truncate">
+              {condominium?.name || 'Portaria'}
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
+            {condominiums.length > 1 && (
+              <select
+                aria-label="Trocar condomínio"
+                value={tenantSlug}
+                onChange={(e) => {
+                  const next = condominiums.find((c) => c.slug === e.target.value);
+                  if (next) {
+                    dataService.setActiveCondominiumId(next.id);
+                    navigate(`/${next.slug}/portaria`);
+                  }
+                }}
+                className="min-h-[40px] px-3 py-2 bg-slate-800 border border-slate-700 text-slate-100 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:border-blue-400"
+              >
+                {condominiums.map((c) => (
+                  <option key={c.id} value={c.slug}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              onClick={loadData}
+              className="min-h-[40px] bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-medium text-xs sm:text-sm flex items-center space-x-1.5 transition-colors border border-slate-700"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Atualizar</span>
+            </button>
+
+            <button
+              onClick={() => setShowNewUnitModal(true)}
+              className="min-h-[40px] bg-blue-600 hover:bg-blue-700 active:scale-95 text-white px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-semibold text-xs sm:text-sm flex items-center space-x-1.5 shadow transition-all whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>Nova Unidade</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6 sm:space-y-8 w-full">
+        {/* Metric Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-blue-200 flex items-center justify-between">
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-blue-700">Descendo agora</p>
+              <h3 className="text-3xl sm:text-4xl font-extrabold text-blue-600 mt-1 tabular-nums">
+                {comingDownCount}
+              </h3>
+            </div>
+            <div className="bg-blue-50 text-blue-600 p-3 sm:p-4 rounded-2xl flex-shrink-0">
+              <ArrowDownCircle className="w-6 h-6 sm:w-8 sm:h-8" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-amber-700">Na Portaria / Aguardando</p>
+              <h3 className="text-3xl sm:text-4xl font-extrabold text-amber-600 mt-1 tabular-nums">
+                {pendingCount}
+              </h3>
+            </div>
+            <div className="bg-amber-50 text-amber-600 p-3 sm:p-4 rounded-2xl flex-shrink-0">
+              <Clock className="w-6 h-6 sm:w-8 sm:h-8" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-slate-200 flex items-center justify-between">
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-emerald-700">Retiradas</p>
+              <h3 className="text-3xl sm:text-4xl font-extrabold text-emerald-600 mt-1 tabular-nums">
+                {withdrawnCount}
+              </h3>
+            </div>
+            <div className="bg-emerald-50 text-emerald-600 p-3 sm:p-4 rounded-2xl flex-shrink-0">
+              <CheckCircle className="w-6 h-6 sm:w-8 sm:h-8" />
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex border-b border-slate-200 space-x-4 sm:space-x-8 overflow-x-auto">
+          <button
+            onClick={() => setActiveTab('deliveries')}
+            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
+              activeTab === 'deliveries'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Package className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+            <span>Entregas ({deliveries.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('units')}
+            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
+              activeTab === 'units'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Building2 className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+            <span>Unidades ({units.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('routes')}
+            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
+              activeTab === 'routes'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Link2 className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+            <span>Links e PIN</span>
+          </button>
+        </div>
+
+        {/* TAB 1: DELIVERIES */}
+        {activeTab === 'deliveries' && (
+          <div className="space-y-4 sm:space-y-6">
+            {/* Filter and Search Bar */}
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="relative w-full lg:w-80">
+                <Search className="absolute left-3.5 top-3 w-4 h-4 sm:w-5 sm:h-5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Buscar unidade (ex: G-34) ou tipo..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-10 sm:pl-11 pr-3 sm:pr-4 py-2 sm:py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 lg:pb-0">
+                {[
+                  { key: 'all', label: 'Todas' },
+                  { key: 'Morador descendo', label: 'Descendo' },
+                  { key: 'Deixar na portaria', label: 'Portaria' },
+                  { key: 'Aguardando resposta', label: 'Sem resposta' },
+                  { key: 'Retirada', label: 'Retiradas' },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setStatusFilter(f.key)}
+                    className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                      statusFilter === f.key
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Mobile Card View for Deliveries */}
+            <div className="block md:hidden space-y-3">
+              {loading ? (
+                <div className="bg-white rounded-2xl p-8 text-center text-slate-400 text-sm">
+                  Carregando entregas...
+                </div>
+              ) : filteredDeliveries.length === 0 ? (
+                <div className="bg-white rounded-2xl p-8 text-center text-slate-400 text-sm">
+                  Nenhuma entrega encontrada.
+                </div>
+              ) : (
+                filteredDeliveries.map((delivery) => {
+                  const unitLabel = delivery.units
+                    ? `${delivery.units.blocks?.name || '?'}-${delivery.units.number}`
+                    : 'Unidade';
+                  const timeFormatted = new Date(delivery.created_at).toLocaleTimeString('pt-BR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  const normalized = normalizeStatus(delivery.status);
+                  const isLeaveAtGate = normalized === 'Deixar na portaria';
+                  const isWithdrawn = normalized === 'Retirada';
+
+                  return (
+                    <div
+                      key={delivery.id}
+                      className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-2">
+                          <span className="bg-blue-50 text-blue-700 font-extrabold font-mono tabular-nums px-3 py-1 rounded-lg text-base">
+                            {unitLabel}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-600">
+                            {delivery.carrier || 'Entrega'}
+                          </span>
+                        </div>
+                        <span className="text-xs text-slate-500 font-mono tabular-nums">
+                          {timeFormatted}
+                        </span>
+                      </div>
+
+                      <div>{renderStatusLabel(delivery)}</div>
+
+                      {(isLeaveAtGate || isWithdrawn) && (
+                        <div className="pt-1">
+                          <button
+                            onClick={() => handleToggleStatus(delivery)}
+                            className={`w-full min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold transition-all shadow-sm ${
+                              isLeaveAtGate
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {isLeaveAtGate ? 'Marcar como Retirada' : 'Reabrir'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Deliveries Table */}
+            <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-xs tracking-wider">
+                      <th className="py-4 px-6 font-semibold">Horário</th>
+                      <th className="py-4 px-6 font-semibold">Unidade</th>
+                      <th className="py-4 px-6 font-semibold">Tipo</th>
+                      <th className="py-4 px-6 font-semibold">Status</th>
+                      <th className="py-4 px-6 font-semibold text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={5} className="text-center py-12 text-slate-400">
+                          Carregando entregas...
+                        </td>
+                      </tr>
+                    ) : filteredDeliveries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="text-center py-12 text-slate-400">
+                          Nenhuma entrega encontrada.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredDeliveries.map((delivery) => {
+                        const unitLabel = delivery.units
+                          ? `${delivery.units.blocks?.name || '?'}-${delivery.units.number}`
+                          : 'Unidade';
+                        const timeFormatted = new Date(delivery.created_at).toLocaleTimeString(
+                          'pt-BR',
+                          {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }
+                        );
+                        const normalized = normalizeStatus(delivery.status);
+                        const isLeaveAtGate = normalized === 'Deixar na portaria';
+                        const isWithdrawn = normalized === 'Retirada';
+
+                        return (
+                          <tr key={delivery.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-4 px-6 text-slate-500 font-mono tabular-nums text-sm">
+                              {timeFormatted}
+                            </td>
+                            <td className="py-4 px-6">
+                              <span className="inline-block bg-blue-50 text-blue-700 font-extrabold font-mono tabular-nums px-3 py-1 rounded-lg text-base">
+                                {unitLabel}
+                              </span>
+                            </td>
+                            <td className="py-4 px-6">
+                              <span className="text-sm font-semibold text-slate-700">
+                                {delivery.carrier || 'Entrega'}
+                              </span>
+                            </td>
+                            <td className="py-4 px-6">{renderStatusLabel(delivery)}</td>
+                            <td className="py-4 px-6 text-right">
+                              {isLeaveAtGate || isWithdrawn ? (
+                                <button
+                                  onClick={() => handleToggleStatus(delivery)}
+                                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm ${
+                                    isLeaveAtGate
+                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                      : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                                  }`}
+                                >
+                                  {isLeaveAtGate ? 'Marcar como Retirada' : 'Reabrir'}
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">
+                                  {normalized === 'Morador descendo'
+                                    ? 'Retirada direta'
+                                    : 'Envio automático WhatsApp'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: UNITS */}
+        {activeTab === 'units' && (
+          <div className="space-y-4 sm:space-y-5">
+            {/* Block filter */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                onClick={() => setBlockFilter('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+                  blockFilter === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Todos ({units.length})
+              </button>
+              {blocks.map((block) => (
+                <button
+                  key={block.id}
+                  onClick={() => setBlockFilter(block.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+                    blockFilter === block.id
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Bloco {block.name}
+                </button>
+              ))}
+            </div>
+
+            {/* Mobile Units List */}
+            <div className="block md:hidden space-y-2.5 max-h-[65vh] overflow-y-auto">
+              {filteredUnits.map((unit) => {
+                const block = blocks.find((b) => b.id === unit.block_id);
+                return (
+                  <div
+                    key={unit.id}
+                    className="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center space-x-3 min-w-0">
+                      <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-2.5 py-1 rounded-lg text-sm flex-shrink-0">
+                        {block?.name}-{unit.number}
+                      </span>
+                      <div className="min-w-0 truncate">
+                        <div className="text-xs font-bold text-slate-800 truncate">
+                          {unit.resident_name || 'Morador'}
+                        </div>
+                        <div className="text-[11px] text-emerald-600 truncate flex items-center space-x-1">
+                          <Phone className="w-3 h-3 flex-shrink-0 inline" />
+                          <span>{unit.whatsapp || 'Sem Whats'}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveUnit(unit.id)}
+                      title="Remover unidade"
+                      className="p-2 text-slate-400 hover:text-red-600 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Units Table */}
+            <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-xs tracking-wider">
+                      <th className="py-4 px-6 font-semibold">Unidade</th>
+                      <th className="py-4 px-6 font-semibold">Morador / Responsável</th>
+                      <th className="py-4 px-6 font-semibold">WhatsApp (Notificações)</th>
+                      <th className="py-4 px-6 font-semibold">Status</th>
+                      <th className="py-4 px-6 font-semibold text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                    {filteredUnits.map((unit) => {
+                      const block = blocks.find((b) => b.id === unit.block_id);
+                      return (
+                        <tr key={unit.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3.5 px-6">
+                            <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-3 py-1 rounded-lg text-sm">
+                              {block?.name}-{unit.number}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-6">
+                            <div className="flex items-center space-x-2">
+                              <User className="w-4 h-4 text-slate-400" />
+                              <span>{unit.resident_name || 'Não informado'}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-6">
+                            <div className="inline-flex items-center space-x-1.5 text-emerald-700 text-sm font-mono tabular-nums">
+                              <Phone className="w-3.5 h-3.5" />
+                              <span>{unit.whatsapp || 'Não cadastrado'}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-6">
+                            <span className="text-emerald-700 text-xs font-bold">Ativo</span>
+                          </td>
+                          <td className="py-3.5 px-6 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveUnit(unit.id)}
+                              title="Desativar unidade"
+                              className="p-2 text-slate-400 hover:text-red-600 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: TENANT ROUTES & TABLET LOCK PIN */}
+        {activeTab === 'routes' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  path: `/${tenantSlug}/totem`,
+                  title: 'Link exclusivo do Totem (Tablet)',
+                  desc: `Abre diretamente nos blocos de ${condominium?.name || 'seu condomínio'}, sem barra de menu.`,
+                  action: 'Abrir Totem',
+                },
+                {
+                  path: `/${tenantSlug}/portaria`,
+                  title: 'Link exclusivo da Portaria',
+                  desc: 'Painel ao vivo da guarita com controle das entregas deixadas na portaria e gestão de unidades.',
+                  action: 'Tela Atual',
+                },
+              ].map((route) => {
+                const fullUrl = `${window.location.origin}${route.path}`;
+                return (
+                  <div
+                    key={route.path}
+                    className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between space-y-4"
+                  >
+                    <div className="space-y-2">
+                      <h3 className="text-base font-extrabold text-slate-900">{route.title}</h3>
+                      <p className="text-xs font-mono text-blue-600 break-all">{fullUrl}</p>
+                      <p className="text-xs text-slate-600 leading-relaxed">{route.desc}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(fullUrl).catch(() => {});
+                          setCopiedRoute(route.path);
+                          window.setTimeout(() => setCopiedRoute(null), 2000);
+                        }}
+                        className="flex-1 min-h-[40px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl flex items-center justify-center space-x-1.5"
+                      >
+                        {copiedRoute === route.path ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(route.path)}
+                        className="flex-1 min-h-[40px] px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl flex items-center justify-center space-x-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{route.action}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* PIN Configuration for Tablet Unlock */}
+            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm max-w-md space-y-3">
+              <div className="flex items-center space-x-2 text-slate-900">
+                <KeyRound className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-extrabold">PIN de Desbloqueio do Tablet</h3>
+              </div>
+              <p className="text-xs text-slate-600">
+                Para sair da tela travada do tablet deste condomínio, toque no cadeado discreto no rodapé e informe este PIN.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (tenantPin.trim().length >= 4) {
+                    dataService.setTenantPin(condominiumId, tenantPin.trim());
+                    setPinSavedMsg(true);
+                    window.setTimeout(() => setPinSavedMsg(false), 2500);
+                  }
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  minLength={4}
+                  value={tenantPin}
+                  onChange={(e) => setTenantPin(e.target.value)}
+                  className="flex-1 min-h-[42px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[42px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs rounded-xl transition-colors"
+                >
+                  Salvar PIN
+                </button>
+              </form>
+              {pinSavedMsg && (
+                <p className="text-xs font-semibold text-emerald-600">PIN atualizado com sucesso.</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* NEW UNIT MODAL */}
+        {showNewUnitModal && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3.5">
+            <div className="bg-white rounded-2xl sm:rounded-3xl max-w-md w-full p-5 sm:p-8 shadow-2xl space-y-4 sm:space-y-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  Cadastrar Nova Unidade
+                </h3>
+                <button
+                  onClick={() => setShowNewUnitModal(false)}
+                  className="text-slate-400 hover:text-slate-600 p-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateUnit} className="space-y-3.5 sm:space-y-4">
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Bloco / Letra
+                  </label>
+                  <select
+                    value={newBlockId}
+                    onChange={(e) => setNewBlockId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {blocks.map((block) => (
+                      <option key={block.id} value={block.id}>
+                        Bloco {block.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Número da Unidade
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: 01, 12, 24, 31"
+                    value={newNumber}
+                    onChange={(e) => setNewNumber(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Nome do Morador
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: João da Silva"
+                    value={newResident}
+                    onChange={(e) => setNewResident(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    WhatsApp (para notificação)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: +5511999999999"
+                    value={newWhatsapp}
+                    onChange={(e) => setNewWhatsapp(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div className="flex space-x-3 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewUnitModal(false)}
+                    className="flex-1 py-2.5 sm:py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow transition-all"
+                  >
+                    Salvar Unidade
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};
