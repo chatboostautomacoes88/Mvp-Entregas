@@ -875,7 +875,7 @@ export const KioskHome: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
-              if (pinInput.trim() === dataService.getTenantPin(condominiumId)) {
+              if (pinInput.trim() === dataService.getTenantPin(condominiumId, condominium?.pin)) {
                 setShowUnlockModal(false);
                 navigate(condominium?.slug ? `/${condominium.slug}/portaria` : '/portaria');
               } else {

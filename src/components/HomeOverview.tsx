@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { dataService, UnitPattern } from '../services/dataService';
+import { dataService, UnitPattern, UNIT_PATTERNS } from '../services/dataService';
 import { Condominium } from '../types';
 import {
   Tablet,
@@ -9,6 +9,27 @@ import {
   CheckCircle2,
   Building2,
 } from 'lucide-react';
+
+const DEFAULT_BLOCK_LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
+
+function buildDefaultBlockNames(count: number, previous: string[] = []): string[] {
+  return Array.from({ length: count }, (_, idx) => {
+    const existing = previous[idx];
+    return existing !== undefined ? existing : DEFAULT_BLOCK_LETTERS[idx] || `${idx + 1}`;
+  });
+}
+
+function parseUnitNumbers(raw: string): string[] {
+  const seen = new Set<string>();
+  return raw
+    .split(/[\s,;]+/)
+    .map((item) => item.trim())
+    .filter((item) => {
+      if (!item || seen.has(item)) return false;
+      seen.add(item);
+      return true;
+    });
+}
 
 export const HomeOverview: React.FC = () => {
   const navigate = useNavigate();
@@ -19,7 +40,11 @@ export const HomeOverview: React.FC = () => {
   // Multi-tenant registration state
   const [condName, setCondName] = useState<string>('');
   const [blocksCount, setBlocksCount] = useState<number>(8);
+  const [blockNames, setBlockNames] = useState<string[]>(() => buildDefaultBlockNames(8));
   const [unitPattern, setUnitPattern] = useState<UnitPattern>('16_padrao');
+  const [customUnitsText, setCustomUnitsText] = useState<string>(() =>
+    UNIT_PATTERNS['16_padrao'].join(', ')
+  );
   const [pin, setPin] = useState<string>('1234');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -53,6 +78,18 @@ export const HomeOverview: React.FC = () => {
     dataService.setActiveCondominiumId(cond.id);
   };
 
+  const parsedCustomUnits = parseUnitNumbers(customUnitsText);
+
+  const handleBlocksCountChange = (count: number) => {
+    setBlocksCount(count);
+    setBlockNames((prev) => buildDefaultBlockNames(count, prev));
+  };
+
+  const handleUnitPatternChange = (pattern: UnitPattern) => {
+    setUnitPattern(pattern);
+    setCustomUnitsText(UNIT_PATTERNS[pattern].join(', '));
+  };
+
   const handleCreateCondominium = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -69,6 +106,16 @@ export const HomeOverview: React.FC = () => {
       return;
     }
 
+    if (parsedCustomUnits.length === 0) {
+      setFormError('Informe pelo menos um número de apartamento por bloco.');
+      return;
+    }
+
+    const cleanedBlockNames = blockNames.slice(0, blocksCount).map((name, idx) => {
+      const trimmed = name.trim();
+      return trimmed || DEFAULT_BLOCK_LETTERS[idx] || `${idx + 1}`;
+    });
+
     setSubmitting(true);
     try {
       const created = await dataService.createCondominium({
@@ -76,6 +123,8 @@ export const HomeOverview: React.FC = () => {
         blocksCount,
         unitPattern,
         pin: cleanPin,
+        customBlockNames: cleanedBlockNames,
+        customUnitNumbers: parsedCustomUnits,
       });
 
       const updatedList = await dataService.getCondominiums();
@@ -419,16 +468,14 @@ export const HomeOverview: React.FC = () => {
                 <select
                   id="cond-blocks"
                   value={blocksCount}
-                  onChange={(e) => setBlocksCount(Number(e.target.value))}
+                  onChange={(e) => handleBlocksCountChange(Number(e.target.value))}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  <option value={1}>1 bloco (A)</option>
-                  <option value={2}>2 blocos (A–B)</option>
-                  <option value={4}>4 blocos (A–D)</option>
-                  <option value={6}>6 blocos (A–F)</option>
-                  <option value={8}>8 blocos (A–H)</option>
-                  <option value={10}>10 blocos (A–J)</option>
-                  <option value={12}>12 blocos (A–L)</option>
+                  {Array.from({ length: 16 }, (_, idx) => idx + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? 'bloco' : 'blocos'}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -437,12 +484,12 @@ export const HomeOverview: React.FC = () => {
                   htmlFor="cond-units"
                   className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
                 >
-                  Apartamentos por bloco
+                  Modelo inicial de APs
                 </label>
                 <select
                   id="cond-units"
                   value={unitPattern}
-                  onChange={(e) => setUnitPattern(e.target.value as UnitPattern)}
+                  onChange={(e) => handleUnitPatternChange(e.target.value as UnitPattern)}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
                   <option value="16_padrao">16 por bloco (01–04 a 31–34)</option>
@@ -469,6 +516,60 @@ export const HomeOverview: React.FC = () => {
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
+            </div>
+
+            {/* Editable block names */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs sm:text-sm font-semibold text-slate-800">
+                  Nomes dos blocos (editável)
+                </label>
+                <span className="text-xs text-slate-500">Ex.: A, B, Torre 1, Bloco Norte</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {blockNames.slice(0, blocksCount).map((bName, idx) => (
+                  <input
+                    key={idx}
+                    type="text"
+                    aria-label={`Nome do bloco ${idx + 1}`}
+                    value={bName}
+                    onChange={(e) => {
+                      const next = [...blockNames];
+                      next[idx] = e.target.value;
+                      setBlockNames(next);
+                    }}
+                    placeholder={`Bloco ${idx + 1}`}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* Editable apartment numbers per block */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="cond-custom-units"
+                  className="text-xs sm:text-sm font-semibold text-slate-800"
+                >
+                  Números dos apartamentos por bloco (editável)
+                </label>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">
+                  {parsedCustomUnits.length} por bloco · {parsedCustomUnits.length * blocksCount}{' '}
+                  no total
+                </span>
+              </div>
+              <textarea
+                id="cond-custom-units"
+                rows={2}
+                value={customUnitsText}
+                onChange={(e) => setCustomUnitsText(e.target.value)}
+                placeholder="Ex: 01, 02, 03, 04, 11, 12, 13, 14, 21, 22, 23, 24, 31, 32, 33, 34"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <p className="text-xs text-slate-500">
+                Separe os números por vírgula ou espaço. Depois do cadastro, você pode editar cada nome e WhatsApp na aba Unidades da Portaria.
+              </p>
             </div>
 
             {formError && (

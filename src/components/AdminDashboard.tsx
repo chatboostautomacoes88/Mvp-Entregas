@@ -22,6 +22,8 @@ import {
   KeyRound,
   ArrowDownCircle,
   ShieldCheck,
+  Pencil,
+  Save,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -53,6 +55,28 @@ export const AdminDashboard: React.FC = () => {
   const [newResident, setNewResident] = useState<string>('');
   const [newWhatsapp, setNewWhatsapp] = useState<string>('');
 
+  // Contact & Unit editor state
+  const [unitSearchQuery, setUnitSearchQuery] = useState<string>('');
+  const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
+  const [editBlockId, setEditBlockId] = useState<string>('');
+  const [editNumber, setEditNumber] = useState<string>('');
+  const [editResident, setEditResident] = useState<string>('');
+  const [editWhatsapp, setEditWhatsapp] = useState<string>('');
+  const [savingUnit, setSavingUnit] = useState<boolean>(false);
+
+  // Bulk inline contact edit state
+  const [isBulkEditing, setIsBulkEditing] = useState<boolean>(false);
+  const [bulkDrafts, setBulkDrafts] = useState<
+    Record<string, { number: string; resident_name: string; whatsapp: string }>
+  >({});
+  const [savingBulk, setSavingBulk] = useState<boolean>(false);
+  const [contactsSavedMsg, setContactsSavedMsg] = useState<string | null>(null);
+
+  // Block rename state
+  const [renamingBlockId, setRenamingBlockId] = useState<string | null>(null);
+  const [renameBlockValue, setRenameBlockValue] = useState<string>('');
+  const [savingBlockName, setSavingBlockName] = useState<boolean>(false);
+
   const loadDeliveries = useCallback(async (condId?: string) => {
     try {
       const fetched = await dataService.getDeliveries(condId || condominiumId);
@@ -72,7 +96,7 @@ export const AdminDashboard: React.FC = () => {
       setCondominium(cond);
       setCondominiums(allConds);
       setCondominiumId(cond.id);
-      setTenantPin(dataService.getTenantPin(cond.id));
+      setTenantPin(dataService.getTenantPin(cond.id, cond.pin));
       dataService.setActiveCondominiumId(cond.id);
 
       const [fetchedDeliveries, fetchedUnits, fetchedBlocks] = await Promise.all([
@@ -151,6 +175,143 @@ export const AdminDashboard: React.FC = () => {
     await loadData();
   };
 
+  const showContactsFeedback = (message: string) => {
+    setContactsSavedMsg(message);
+    window.setTimeout(() => {
+      setContactsSavedMsg((prev) => (prev === message ? null : prev));
+    }, 3000);
+  };
+
+  const openEditUnitModal = (unit: Unit) => {
+    setEditingUnit(unit);
+    setEditBlockId(unit.block_id);
+    setEditNumber(unit.number);
+    setEditResident(unit.resident_name || '');
+    setEditWhatsapp(unit.whatsapp || '');
+  };
+
+  const handleSaveUnitEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUnit || !editNumber.trim()) return;
+    setSavingUnit(true);
+    try {
+      await dataService.updateUnit(editingUnit.id, {
+        block_id: editBlockId || editingUnit.block_id,
+        number: editNumber.trim(),
+        resident_name: editResident.trim(),
+        whatsapp: editWhatsapp.trim(),
+      });
+      setEditingUnit(null);
+      await loadData();
+      showContactsFeedback('Contato atualizado com sucesso.');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSavingUnit(false);
+    }
+  };
+
+  const startBulkEdit = () => {
+    const drafts: Record<string, { number: string; resident_name: string; whatsapp: string }> = {};
+    units.forEach((u) => {
+      drafts[u.id] = {
+        number: u.number,
+        resident_name: u.resident_name || '',
+        whatsapp: u.whatsapp || '',
+      };
+    });
+    setBulkDrafts(drafts);
+    setIsBulkEditing(true);
+  };
+
+  const cancelBulkEdit = () => {
+    setIsBulkEditing(false);
+    setBulkDrafts({});
+  };
+
+  const updateBulkDraft = (
+    unitId: string,
+    field: 'number' | 'resident_name' | 'whatsapp',
+    value: string
+  ) => {
+    setBulkDrafts((prev) => ({
+      ...prev,
+      [unitId]: {
+        number: prev[unitId]?.number ?? '',
+        resident_name: prev[unitId]?.resident_name ?? '',
+        whatsapp: prev[unitId]?.whatsapp ?? '',
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleSaveBulkEdit = async () => {
+    const changedItems: Array<{
+      id: string;
+      number: string;
+      resident_name: string;
+      whatsapp: string;
+    }> = [];
+
+    units.forEach((u) => {
+      const draft = bulkDrafts[u.id];
+      if (!draft) return;
+      const nextNum = draft.number.trim() || u.number;
+      const nextRes = draft.resident_name.trim();
+      const nextWa = draft.whatsapp.trim();
+      if (
+        nextNum !== u.number ||
+        nextRes !== (u.resident_name || '') ||
+        nextWa !== (u.whatsapp || '')
+      ) {
+        changedItems.push({
+          id: u.id,
+          number: nextNum,
+          resident_name: nextRes,
+          whatsapp: nextWa,
+        });
+      }
+    });
+
+    if (changedItems.length === 0) {
+      setIsBulkEditing(false);
+      setBulkDrafts({});
+      return;
+    }
+
+    setSavingBulk(true);
+    try {
+      await dataService.updateUnitsBulk(changedItems);
+      setIsBulkEditing(false);
+      setBulkDrafts({});
+      await loadData();
+      showContactsFeedback(
+        `${changedItems.length} ${changedItems.length === 1 ? 'contato salvo' : 'contatos salvos'} com sucesso.`
+      );
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSavingBulk(false);
+    }
+  };
+
+  const handleSaveRenameBlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingBlockId || !renameBlockValue.trim()) return;
+    setSavingBlockName(true);
+    try {
+      await dataService.updateBlock(renamingBlockId, renameBlockValue.trim());
+      setRenamingBlockId(null);
+      setRenameBlockValue('');
+      await loadData();
+      showContactsFeedback('Nome do bloco atualizado.');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSavingBlockName(false);
+    }
+  };
+
   const normalizeStatus = (status: string): DeliveryStatus => {
     if (status === 'Aguardando') return 'Aguardando resposta';
     return status as DeliveryStatus;
@@ -181,8 +342,21 @@ export const AdminDashboard: React.FC = () => {
   // Filtered units
   const filteredUnits = units.filter((u) => {
     if (blockFilter !== 'all' && u.block_id !== blockFilter) return false;
-    return true;
+    const q = unitSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const block = blocks.find((b) => b.id === u.block_id);
+    const label = `${block?.name || ''}-${u.number}`.toLowerCase();
+    return (
+      label.includes(q) ||
+      u.number.toLowerCase().includes(q) ||
+      (block?.name || '').toLowerCase().includes(q) ||
+      (u.resident_name || '').toLowerCase().includes(q) ||
+      (u.whatsapp || '').toLowerCase().includes(q)
+    );
   });
+
+  const selectedBlockObj =
+    blockFilter !== 'all' ? blocks.find((b) => b.id === blockFilter) || null : null;
 
   const renderStatusLabel = (delivery: Delivery) => {
     const status = normalizeStatus(delivery.status);
@@ -554,67 +728,247 @@ export const AdminDashboard: React.FC = () => {
         {/* TAB 2: UNITS */}
         {activeTab === 'units' && (
           <div className="space-y-4 sm:space-y-5">
-            {/* Block filter */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              <button
-                onClick={() => setBlockFilter('all')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
-                  blockFilter === 'all'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Todos ({units.length})
-              </button>
-              {blocks.map((block) => (
+            {/* Search & Bulk Contact Editor Toolbar */}
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="relative w-full lg:w-80">
+                <Search className="absolute left-3.5 top-3 w-4 h-4 sm:w-5 sm:h-5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Buscar AP, bloco, morador ou WhatsApp..."
+                  value={unitSearchQuery}
+                  onChange={(e) => setUnitSearchQuery(e.target.value)}
+                  className="w-full pl-10 sm:pl-11 pr-3 sm:pr-4 py-2 sm:py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!isBulkEditing ? (
+                  <button
+                    type="button"
+                    onClick={startBulkEdit}
+                    disabled={units.length === 0}
+                    className="min-h-[40px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center space-x-1.5 transition-colors shadow-sm"
+                  >
+                    <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span>Editar contatos em lote</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={cancelBulkEdit}
+                      disabled={savingBulk}
+                      className="min-h-[40px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs sm:text-sm transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveBulkEdit}
+                      disabled={savingBulk}
+                      className="min-h-[40px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center space-x-1.5 transition-colors shadow-sm"
+                    >
+                      <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      <span>{savingBulk ? 'Salvando...' : 'Salvar alterações'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {contactsSavedMsg && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center space-x-2">
+                <Check className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                <span>{contactsSavedMsg}</span>
+              </div>
+            )}
+
+            {/* Block filter & Block Rename */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 <button
-                  key={block.id}
-                  onClick={() => setBlockFilter(block.id)}
+                  onClick={() => {
+                    setBlockFilter('all');
+                    setRenamingBlockId(null);
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
-                    blockFilter === block.id
-                      ? 'bg-blue-600 text-white'
+                    blockFilter === 'all'
+                      ? 'bg-slate-900 text-white'
                       : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  Bloco {block.name}
+                  Todos ({units.length})
                 </button>
-              ))}
+                {blocks.map((block) => (
+                  <button
+                    key={block.id}
+                    onClick={() => {
+                      setBlockFilter(block.id);
+                      setRenamingBlockId(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+                      blockFilter === block.id
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Bloco {block.name}
+                  </button>
+                ))}
+              </div>
+
+              {selectedBlockObj && (
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {renamingBlockId === selectedBlockObj.id ? (
+                    <form
+                      onSubmit={handleSaveRenameBlock}
+                      className="flex items-center gap-1.5 bg-white border border-blue-200 rounded-xl p-1"
+                    >
+                      <input
+                        type="text"
+                        required
+                        maxLength={12}
+                        value={renameBlockValue}
+                        onChange={(e) => setRenameBlockValue(e.target.value)}
+                        placeholder="Nome do bloco"
+                        aria-label="Novo nome do bloco"
+                        className="w-28 px-2.5 py-1 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingBlockName}
+                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold"
+                      >
+                        {savingBlockName ? '...' : 'Salvar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingBlockId(null)}
+                        className="p-1 text-slate-400 hover:text-slate-600"
+                        title="Cancelar"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingBlockId(selectedBlockObj.id);
+                        setRenameBlockValue(selectedBlockObj.name);
+                      }}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Renomear Bloco {selectedBlockObj.name}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+
+            {isBulkEditing && (
+              <div className="bg-blue-50 border border-blue-200 text-blue-900 px-4 py-2.5 rounded-xl text-xs font-medium">
+                Modo edição rápida ativo: edite números de AP, nomes e WhatsApp diretamente abaixo e clique em{' '}
+                <strong>Salvar alterações</strong>.
+              </div>
+            )}
 
             {/* Mobile Units List */}
             <div className="block md:hidden space-y-2.5 max-h-[65vh] overflow-y-auto">
-              {filteredUnits.map((unit) => {
-                const block = blocks.find((b) => b.id === unit.block_id);
-                return (
-                  <div
-                    key={unit.id}
-                    className="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center space-x-3 min-w-0">
-                      <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-2.5 py-1 rounded-lg text-sm flex-shrink-0">
-                        {block?.name}-{unit.number}
-                      </span>
-                      <div className="min-w-0 truncate">
-                        <div className="text-xs font-bold text-slate-800 truncate">
-                          {unit.resident_name || 'Morador'}
+              {filteredUnits.length === 0 ? (
+                <div className="bg-white rounded-2xl p-8 text-center text-slate-400 text-sm border border-slate-200">
+                  Nenhuma unidade encontrada.
+                </div>
+              ) : (
+                filteredUnits.map((unit) => {
+                  const block = blocks.find((b) => b.id === unit.block_id);
+                  const draft = bulkDrafts[unit.id] || {
+                    number: unit.number,
+                    resident_name: unit.resident_name || '',
+                    whatsapp: unit.whatsapp || '',
+                  };
+
+                  if (isBulkEditing) {
+                    return (
+                      <div
+                        key={unit.id}
+                        className="bg-white p-3.5 rounded-2xl shadow-sm border border-blue-200 space-y-2.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="bg-slate-900 text-white font-extrabold font-mono px-2.5 py-1 rounded-lg text-xs flex-shrink-0">
+                            Bloco {block?.name}
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.number}
+                            onChange={(e) => updateBulkDraft(unit.id, 'number', e.target.value)}
+                            placeholder="Nº AP"
+                            aria-label="Número da unidade"
+                            className="w-24 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
                         </div>
-                        <div className="text-[11px] text-emerald-600 truncate flex items-center space-x-1">
-                          <Phone className="w-3 h-3 flex-shrink-0 inline" />
-                          <span>{unit.whatsapp || 'Sem Whats'}</span>
+                        <input
+                          type="text"
+                          value={draft.resident_name}
+                          onChange={(e) =>
+                            updateBulkDraft(unit.id, 'resident_name', e.target.value)
+                          }
+                          placeholder="Nome do morador"
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <input
+                          type="text"
+                          value={draft.whatsapp}
+                          onChange={(e) => updateBulkDraft(unit.id, 'whatsapp', e.target.value)}
+                          placeholder="WhatsApp (ex: +5511999999999)"
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={unit.id}
+                      className="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-2.5 py-1 rounded-lg text-sm flex-shrink-0">
+                          {block?.name}-{unit.number}
+                        </span>
+                        <div className="min-w-0 truncate">
+                          <div className="text-xs font-bold text-slate-800 truncate">
+                            {unit.resident_name || 'Sem nome cadastrado'}
+                          </div>
+                          <div className="text-[11px] text-emerald-600 truncate flex items-center space-x-1">
+                            <Phone className="w-3 h-3 flex-shrink-0 inline" />
+                            <span>{unit.whatsapp || 'Sem WhatsApp'}</span>
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center space-x-1 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditUnitModal(unit)}
+                          title="Editar contato"
+                          className="p-2 text-slate-500 hover:text-blue-600 transition-colors"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveUnit(unit.id)}
+                          title="Remover unidade"
+                          className="p-2 text-slate-400 hover:text-red-600 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveUnit(unit.id)}
-                      title="Remover unidade"
-                      className="p-2 text-slate-400 hover:text-red-600 transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
 
             {/* Desktop Units Table */}
@@ -627,47 +981,131 @@ export const AdminDashboard: React.FC = () => {
                       <th className="py-4 px-6 font-semibold">Morador / Responsável</th>
                       <th className="py-4 px-6 font-semibold">WhatsApp (Notificações)</th>
                       <th className="py-4 px-6 font-semibold">Status</th>
-                      <th className="py-4 px-6 font-semibold text-right">Ação</th>
+                      <th className="py-4 px-6 font-semibold text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                    {filteredUnits.map((unit) => {
-                      const block = blocks.find((b) => b.id === unit.block_id);
-                      return (
-                        <tr key={unit.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3.5 px-6">
-                            <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-3 py-1 rounded-lg text-sm">
-                              {block?.name}-{unit.number}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-6">
-                            <div className="flex items-center space-x-2">
-                              <User className="w-4 h-4 text-slate-400" />
-                              <span>{unit.resident_name || 'Não informado'}</span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-6">
-                            <div className="inline-flex items-center space-x-1.5 text-emerald-700 text-sm font-mono tabular-nums">
-                              <Phone className="w-3.5 h-3.5" />
-                              <span>{unit.whatsapp || 'Não cadastrado'}</span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-6">
-                            <span className="text-emerald-700 text-xs font-bold">Ativo</span>
-                          </td>
-                          <td className="py-3.5 px-6 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveUnit(unit.id)}
-                              title="Desativar unidade"
-                              className="p-2 text-slate-400 hover:text-red-600 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {filteredUnits.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="text-center py-12 text-slate-400 text-sm">
+                          Nenhuma unidade encontrada.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredUnits.map((unit) => {
+                        const block = blocks.find((b) => b.id === unit.block_id);
+                        const draft = bulkDrafts[unit.id] || {
+                          number: unit.number,
+                          resident_name: unit.resident_name || '',
+                          whatsapp: unit.whatsapp || '',
+                        };
+                        const isRowModified =
+                          isBulkEditing &&
+                          (draft.number.trim() !== unit.number ||
+                            draft.resident_name.trim() !== (unit.resident_name || '') ||
+                            draft.whatsapp.trim() !== (unit.whatsapp || ''));
+
+                        return (
+                          <tr
+                            key={unit.id}
+                            className={`transition-colors ${
+                              isRowModified ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                            }`}
+                          >
+                            <td className="py-3.5 px-6">
+                              {isBulkEditing ? (
+                                <div className="flex items-center space-x-1.5">
+                                  <span className="inline-block bg-slate-900 text-white font-extrabold font-mono px-2.5 py-1 rounded-lg text-xs">
+                                    {block?.name}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={draft.number}
+                                    onChange={(e) =>
+                                      updateBulkDraft(unit.id, 'number', e.target.value)
+                                    }
+                                    aria-label={`Número da unidade ${block?.name}-${unit.number}`}
+                                    className="w-20 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                  />
+                                </div>
+                              ) : (
+                                <span className="inline-block bg-slate-900 text-white font-extrabold font-mono tabular-nums px-3 py-1 rounded-lg text-sm">
+                                  {block?.name}-{unit.number}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-6">
+                              {isBulkEditing ? (
+                                <input
+                                  type="text"
+                                  value={draft.resident_name}
+                                  onChange={(e) =>
+                                    updateBulkDraft(unit.id, 'resident_name', e.target.value)
+                                  }
+                                  placeholder="Nome do morador"
+                                  className="w-full min-w-[180px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              ) : (
+                                <div className="flex items-center space-x-2">
+                                  <User className="w-4 h-4 text-slate-400" />
+                                  <span>{unit.resident_name || 'Não informado'}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-6">
+                              {isBulkEditing ? (
+                                <input
+                                  type="text"
+                                  value={draft.whatsapp}
+                                  onChange={(e) =>
+                                    updateBulkDraft(unit.id, 'whatsapp', e.target.value)
+                                  }
+                                  placeholder="+5511999999999"
+                                  className="w-full min-w-[160px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              ) : (
+                                <div className="inline-flex items-center space-x-1.5 text-emerald-700 text-sm font-mono tabular-nums">
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>{unit.whatsapp || 'Não cadastrado'}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-6">
+                              {isRowModified ? (
+                                <span className="text-blue-700 text-xs font-bold">Alterado</span>
+                              ) : (
+                                <span className="text-emerald-700 text-xs font-bold">Ativo</span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-6 text-right">
+                              {isBulkEditing ? (
+                                <span className="text-xs text-slate-400">Edição rápida</span>
+                              ) : (
+                                <div className="inline-flex items-center space-x-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditUnitModal(unit)}
+                                    title="Editar contato"
+                                    className="px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg inline-flex items-center space-x-1 transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    <span>Editar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveUnit(unit.id)}
+                                    title="Desativar unidade"
+                                    className="p-2 text-slate-400 hover:text-red-600 transition-colors"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -750,10 +1188,10 @@ export const AdminDashboard: React.FC = () => {
                 Para sair da tela travada do tablet deste condomínio, toque no cadeado discreto no rodapé e informe este PIN.
               </p>
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (tenantPin.trim().length >= 4) {
-                    dataService.setTenantPin(condominiumId, tenantPin.trim());
+                    await dataService.setTenantPin(condominiumId, tenantPin.trim());
                     setPinSavedMsg(true);
                     window.setTimeout(() => setPinSavedMsg(false), 2500);
                   }
@@ -869,6 +1307,103 @@ export const AdminDashboard: React.FC = () => {
                     className="flex-1 py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow transition-all"
                   >
                     Salvar Unidade
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* EDIT UNIT / CONTACT MODAL */}
+        {editingUnit && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3.5">
+            <div className="bg-white rounded-2xl sm:rounded-3xl max-w-md w-full p-5 sm:p-8 shadow-2xl space-y-4 sm:space-y-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  Editar Contato / Unidade
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingUnit(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveUnitEdit} className="space-y-3.5 sm:space-y-4">
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Bloco
+                  </label>
+                  <select
+                    value={editBlockId}
+                    onChange={(e) => setEditBlockId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {blocks.map((block) => (
+                      <option key={block.id} value={block.id}>
+                        Bloco {block.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Número da Unidade
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: 101, 12, 34"
+                    value={editNumber}
+                    onChange={(e) => setEditNumber(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    Nome do Morador
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Maria Oliveira"
+                    value={editResident}
+                    onChange={(e) => setEditResident(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                    WhatsApp (para notificação)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: +5511999999999"
+                    value={editWhatsapp}
+                    onChange={(e) => setEditWhatsapp(e.target.value)}
+                    className="w-full px-3.5 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div className="flex space-x-3 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setEditingUnit(null)}
+                    disabled={savingUnit}
+                    className="flex-1 py-2.5 sm:py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingUnit}
+                    className="flex-1 py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm rounded-xl shadow transition-all"
+                  >
+                    {savingUnit ? 'Salvando...' : 'Salvar Contato'}
                   </button>
                 </div>
               </form>

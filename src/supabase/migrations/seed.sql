@@ -2,9 +2,20 @@
 -- 8 blocks (A to H) with 16 apartments per block (01-04, 11-14, 21-24, 31-34) = 128 total
 
 -- 1. Insert Condominium
-insert into public.condominiums (id, name)
-values ('d3b07384-d113-4ec2-a799-967a99f18730', 'Residencial Jardim das Flores')
-on conflict (id) do nothing;
+insert into public.condominiums (id, slug, name, pin, blocks_count, units_per_block)
+values (
+  'd3b07384-d113-4ec2-a799-967a99f18730',
+  'jardim-das-flores',
+  'Residencial Jardim das Flores',
+  '1234',
+  8,
+  16
+)
+on conflict (id) do update set
+  slug = excluded.slug,
+  pin = excluded.pin,
+  blocks_count = excluded.blocks_count,
+  units_per_block = excluded.units_per_block;
 
 -- 2. Insert Blocks (A to H)
 insert into public.blocks (id, condominium_id, name, active)

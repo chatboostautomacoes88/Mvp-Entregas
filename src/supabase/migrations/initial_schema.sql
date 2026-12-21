@@ -51,3 +51,20 @@ alter table public.condominiums enable row level security;
 alter table public.blocks enable row level security;
 alter table public.units enable row level security;
 alter table public.deliveries enable row level security;
+
+-- Policies for Kiosk / Portaria / Resident MVP flow
+-- Note: For production with individual logins, restrict policies using auth.uid() and tenant membership.
+create policy "Allow public access to condominiums"
+  on public.condominiums for all using (true) with check (true);
+
+create policy "Allow public access to blocks"
+  on public.blocks for all using (true) with check (true);
+
+create policy "Allow public access to units"
+  on public.units for all using (true) with check (true);
+
+create policy "Allow public access to deliveries"
+  on public.deliveries for all using (true) with check (true);
+
+-- Enable Realtime on deliveries for instant live updates across Totem, Portaria and Resident screens
+alter publication supabase_realtime add table public.deliveries;
