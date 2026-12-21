@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { dataService, AUTO_LEAVE_AT_GATE_MS } from '../services/dataService';
+import { notificationService, WhatsAppInstanceState } from '../services/notificationService';
 import { Condominium, Delivery, DeliveryStatus, Unit, Block } from '../types';
 import {
   Package,
@@ -24,6 +25,11 @@ import {
   ShieldCheck,
   Pencil,
   Save,
+  Send,
+  QrCode,
+  Wifi,
+  WifiOff,
+  LogOut,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -40,13 +46,27 @@ export const AdminDashboard: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [blockFilter, setBlockFilter] = useState<string>('all');
-  const [activeTab, setActiveTab] = useState<'deliveries' | 'units' | 'routes'>('deliveries');
+  const [activeTab, setActiveTab] = useState<'deliveries' | 'units' | 'whatsapp' | 'routes'>('deliveries');
 
   // Routes & PIN management
   const [copiedRoute, setCopiedRoute] = useState<string | null>(null);
   const [tenantPin, setTenantPin] = useState<string>('1234');
   const [pinSavedMsg, setPinSavedMsg] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // WhatsApp Evolution API per-condominium instance state
+  const [waState, setWaState] = useState<WhatsAppInstanceState | 'loading'>('loading');
+  const [waInstanceName, setWaInstanceName] = useState<string>('');
+  const [waQrCode, setWaQrCode] = useState<string | null>(null);
+  const [waPairingCode, setWaPairingCode] = useState<string | null>(null);
+  const [waActionLoading, setWaActionLoading] = useState<boolean>(false);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [testPhone, setTestPhone] = useState<string>('');
+  const [testingWhatsApp, setTestingWhatsApp] = useState<boolean>(false);
+  const [testWhatsAppResult, setTestWhatsAppResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // New Unit modal state
   const [showNewUnitModal, setShowNewUnitModal] = useState<boolean>(false);
@@ -138,6 +158,94 @@ export const AdminDashboard: React.FC = () => {
       window.clearInterval(poll);
     };
   }, [condominiumId, loadDeliveries]);
+
+  const currentSlug = condominium?.slug || 'jardim-das-flores';
+
+  const checkWhatsAppStatus = useCallback(async (targetSlug: string, silent = false) => {
+    if (!silent) {
+      setWaState('loading');
+      setWaError(null);
+    }
+    const result = await notificationService.getInstanceStatus(targetSlug);
+    if (!result.ok) {
+      if (!silent) {
+        setWaState('close');
+        setWaError(result.error || 'Não foi possível verificar o status do WhatsApp.');
+      }
+      return;
+    }
+    if (result.instanceName) setWaInstanceName(result.instanceName);
+    const nextState = result.state || 'close';
+    setWaState(nextState);
+    if (nextState === 'open') {
+      setWaQrCode(null);
+      setWaPairingCode(null);
+      setWaError(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'whatsapp' || !condominium?.slug) return;
+    checkWhatsAppStatus(condominium.slug);
+  }, [activeTab, condominium?.slug, checkWhatsAppStatus]);
+
+  useEffect(() => {
+    if (activeTab !== 'whatsapp' || !condominium?.slug) return;
+    if (!waQrCode && waState !== 'connecting') return;
+
+    const timer = window.setInterval(() => {
+      checkWhatsAppStatus(condominium.slug, true);
+    }, 4000);
+
+    return () => window.clearInterval(timer);
+  }, [activeTab, condominium?.slug, waQrCode, waState, checkWhatsAppStatus]);
+
+  const handleConnectWhatsApp = async () => {
+    setWaActionLoading(true);
+    setWaError(null);
+    const result = await notificationService.connectInstance(currentSlug);
+    setWaActionLoading(false);
+
+    if (!result.ok) {
+      setWaError(result.error || 'Não foi possível gerar o QR Code.');
+      return;
+    }
+
+    if (result.instanceName) setWaInstanceName(result.instanceName);
+    const nextState = result.state || 'connecting';
+    setWaState(nextState);
+
+    if (nextState === 'open') {
+      setWaQrCode(null);
+      setWaPairingCode(null);
+    } else {
+      const safeQr =
+        typeof result.qrCodeBase64 === 'string' &&
+        /^data:image\/(png|jpeg|webp);base64,/.test(result.qrCodeBase64)
+          ? result.qrCodeBase64
+          : null;
+      setWaQrCode(safeQr);
+      setWaPairingCode(result.pairingCode || null);
+      if (!safeQr && !result.pairingCode) {
+        setWaError('Instância criada, mas o QR Code ainda está carregando. Clique em Atualizar QR Code.');
+      }
+    }
+  };
+
+  const handleDisconnectWhatsApp = async () => {
+    setWaActionLoading(true);
+    setWaError(null);
+    const result = await notificationService.disconnectInstance(currentSlug);
+    setWaActionLoading(false);
+
+    if (!result.ok) {
+      setWaError(result.error || 'Não foi possível desconectar o WhatsApp.');
+      return;
+    }
+    setWaState('close');
+    setWaQrCode(null);
+    setWaPairingCode(null);
+  };
 
   const handleToggleStatus = async (delivery: Delivery) => {
     const nextStatus: DeliveryStatus =
@@ -518,6 +626,18 @@ export const AdminDashboard: React.FC = () => {
           >
             <Building2 className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
             <span>Unidades ({units.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('whatsapp')}
+            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
+              activeTab === 'whatsapp'
+                ? 'border-emerald-600 text-emerald-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <QrCode className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+            <span>WhatsApp</span>
           </button>
 
           <button
@@ -1113,7 +1233,207 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: TENANT ROUTES & TABLET LOCK PIN */}
+        {/* TAB 3: WHATSAPP CONNECTION PER CONDOMINIUM */}
+        {activeTab === 'whatsapp' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* Connection & Auto-Instance QR Code Card */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2 text-slate-900">
+                    <QrCode className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                    <h3 className="text-base sm:text-lg font-extrabold">
+                      WhatsApp da Portaria
+                    </h3>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    Conecte o WhatsApp que vai enviar os avisos de entrega para os moradores de{' '}
+                    <strong>{condominium?.name || 'seu condomínio'}</strong>. A instância é criada automaticamente.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => checkWhatsAppStatus(tenantSlug)}
+                  disabled={waActionLoading || waState === 'loading'}
+                  title="Verificar status"
+                  className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors flex-shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${waState === 'loading' ? 'animate-spin' : ''}`}
+                  />
+                </button>
+              </div>
+
+              {/* Status Banner */}
+              <div
+                className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                  waState === 'open'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : waState === 'connecting'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  {waState === 'open' ? (
+                    <Wifi className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                  ) : (
+                    <WifiOff className="w-5 h-5 text-slate-500 flex-shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold">
+                      {waState === 'loading'
+                        ? 'Verificando conexão...'
+                        : waState === 'open'
+                        ? 'WhatsApp Conectado'
+                        : waState === 'connecting'
+                        ? 'Aguardando leitura do QR Code'
+                        : 'WhatsApp Desconectado'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      Instância: {waInstanceName || `portafacil-${tenantSlug}`}
+                    </div>
+                  </div>
+                </div>
+
+                {waState === 'open' && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectWhatsApp}
+                    disabled={waActionLoading}
+                    className="px-3 py-1.5 bg-white hover:bg-red-50 border border-slate-200 hover:border-red-200 text-red-600 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors flex-shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Desconectar</span>
+                  </button>
+                )}
+              </div>
+
+              {waError && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold leading-relaxed">
+                  {waError}
+                </div>
+              )}
+
+              {/* QR Code Display */}
+              {waState !== 'open' && waQrCode && (
+                <div className="flex flex-col items-center space-y-3 py-2">
+                  <div className="p-3 bg-white border-2 border-emerald-200 rounded-2xl shadow-sm">
+                    <img
+                      src={waQrCode}
+                      alt="QR Code para conectar o WhatsApp da portaria"
+                      className="w-56 h-56 sm:w-64 sm:h-64 object-contain"
+                    />
+                  </div>
+                  {waPairingCode && (
+                    <div className="text-xs text-slate-700 font-semibold">
+                      Código de pareamento:{' '}
+                      <span className="font-mono font-extrabold text-slate-900">
+                        {waPairingCode}
+                      </span>
+                    </div>
+                  )}
+                  <ol className="text-xs text-slate-600 space-y-1 text-left max-w-sm list-decimal list-inside">
+                    <li>Abra o WhatsApp no celular da portaria.</li>
+                    <li>
+                      Toque em <strong>Dispositivos conectados</strong> →{' '}
+                      <strong>Conectar dispositivo</strong>.
+                    </li>
+                    <li>Aponte a câmera para este QR Code. A tela atualiza sozinha ao conectar.</li>
+                  </ol>
+                </div>
+              )}
+
+              {/* Primary Action Button */}
+              {waState !== 'open' && (
+                <button
+                  type="button"
+                  onClick={handleConnectWhatsApp}
+                  disabled={waActionLoading}
+                  className="w-full min-h-[46px] px-4 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-sm rounded-xl shadow-sm flex items-center justify-center space-x-2 transition-colors"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>
+                    {waActionLoading
+                      ? 'Preparando instância e QR Code...'
+                      : waQrCode
+                      ? 'Atualizar QR Code'
+                      : 'Conectar WhatsApp da Portaria'}
+                  </span>
+                </button>
+              )}
+
+              {waState === 'open' && (
+                <p className="text-xs text-emerald-700 font-medium leading-relaxed">
+                  Tudo pronto! Sempre que um entregador registrar uma encomenda no Totem deste condomínio, o link de confirmação será enviado automaticamente pelo WhatsApp conectado acima.
+                </p>
+              )}
+            </div>
+
+            {/* Test Message Card */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
+              <div className="flex items-center space-x-2 text-slate-900">
+                <Send className="w-5 h-5 text-blue-600" />
+                <h3 className="text-base sm:text-lg font-extrabold">Testar Envio de Mensagem</h3>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Após escanear o QR Code ao lado, informe seu número com DDD para enviar uma mensagem de teste usando a instância deste condomínio.
+              </p>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!testPhone.trim()) return;
+                  setTestingWhatsApp(true);
+                  setTestWhatsAppResult(null);
+                  const result = await notificationService.sendTestMessage(
+                    testPhone.trim(),
+                    tenantSlug,
+                    condominium?.name
+                  );
+                  setTestingWhatsApp(false);
+                  setTestWhatsAppResult({
+                    ok: result.ok,
+                    message: result.ok
+                      ? 'Mensagem de teste enviada com sucesso pelo WhatsApp!'
+                      : result.error || 'Não foi possível enviar a mensagem.',
+                  });
+                }}
+                className="space-y-3"
+              >
+                <input
+                  type="text"
+                  inputMode="tel"
+                  placeholder="Ex: 5512997759924"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="submit"
+                  disabled={testingWhatsApp || !testPhone.trim()}
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-sm rounded-xl transition-colors flex items-center justify-center space-x-2"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{testingWhatsApp ? 'Enviando...' : 'Enviar mensagem de teste'}</span>
+                </button>
+              </form>
+              {testWhatsAppResult && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold border ${
+                    testWhatsAppResult.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {testWhatsAppResult.message}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: TENANT ROUTES & TABLET LOCK PIN */}
         {activeTab === 'routes' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -557,10 +557,14 @@ export const dataService = {
     const { condominiumId, unitId, carrier } = payload;
     const now = new Date().toISOString();
 
-    const unitsList = await this.getUnits(condominiumId);
+    const [unitsList, blocksList, condsList] = await Promise.all([
+      this.getUnits(condominiumId),
+      this.getBlocks(condominiumId),
+      this.getCondominiums(),
+    ]);
     const unit = unitsList.find((u) => u.id === unitId);
-    const blocksList = await this.getBlocks(condominiumId);
     const block = unit ? blocksList.find((b) => b.id === unit.block_id) : undefined;
+    const condSlug = condsList.find((c) => c.id === condominiumId)?.slug;
 
     if (isSupabaseConfigured()) {
       try {
@@ -584,7 +588,7 @@ export const dataService = {
           .single();
 
         if (data && !error) {
-          await notificationService.sendDeliveryNotification(data);
+          await notificationService.sendDeliveryNotification(data, condSlug);
           broadcastLiveChange();
           return data;
         }
@@ -609,7 +613,7 @@ export const dataService = {
     localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(updated));
     broadcastLiveChange();
 
-    await notificationService.sendDeliveryNotification(newDelivery);
+    await notificationService.sendDeliveryNotification(newDelivery, condSlug);
 
     return newDelivery;
   },
