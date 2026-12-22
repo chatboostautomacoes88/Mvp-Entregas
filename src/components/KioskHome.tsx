@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { dataService, AUTO_LEAVE_AT_GATE_MS } from '../services/dataService';
+import {
+  dataService,
+  AUTO_LEAVE_AT_GATE_MS,
+  DELIVERY_WAIT_TIMEOUT_MS,
+  isDeliveryOrder,
+  getWaitDurationMs,
+  getWaitReferenceMs,
+  formatCountdown,
+} from '../services/dataService';
 import { Block, Unit, DeliveryType, Delivery, DeliveryStatus, Condominium } from '../types';
 import {
   Package,
@@ -17,11 +25,19 @@ import {
   ShieldCheck,
   Radio,
   ChevronRight,
+  AlertTriangle,
+  Send,
+  XCircle,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 type KioskStep = 'block' | 'unit' | 'type' | 'confirm' | 'success';
-type LiveStatusFilter = 'todas' | 'Morador descendo' | 'Deixar na portaria';
+type LiveStatusFilter =
+  | 'todas'
+  | 'Morador descendo'
+  | 'Aguardando resposta'
+  | 'Deixar na portaria'
+  | 'Sem resposta';
 
 const TWO_HOURS_MS = 1000 * 60 * 60 * 2;
 
@@ -35,8 +51,35 @@ function getStatusMeta(status: DeliveryStatus) {
       Icon: ArrowDownCircle,
     };
   }
+  if (status === 'Aguardando resposta' || status === 'Aguardando') {
+    return {
+      priority: 1,
+      label: 'Aguardando confirmação',
+      badgeClass: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/45',
+      rowClass: 'bg-emerald-950/30 border-emerald-500/40',
+      Icon: Clock,
+    };
+  }
+  if (status === 'Sem resposta') {
+    return {
+      priority: 2,
+      label: 'Sem resposta (Delivery)',
+      badgeClass: 'bg-red-500/20 text-red-200 border-red-400/50',
+      rowClass: 'bg-red-950/35 border-red-500/45',
+      Icon: AlertTriangle,
+    };
+  }
+  if (status === 'Morador indisponível') {
+    return {
+      priority: 3,
+      label: 'Morador indisponível',
+      badgeClass: 'bg-red-500/20 text-red-200 border-red-400/50',
+      rowClass: 'bg-red-950/35 border-red-500/45',
+      Icon: XCircle,
+    };
+  }
   return {
-    priority: 1,
+    priority: 4,
     label: 'Deixar na portaria',
     badgeClass: 'bg-amber-500/15 text-amber-200 border-amber-400/45',
     rowClass: 'bg-amber-950/25 border-amber-500/40',
@@ -72,6 +115,8 @@ export const KioskHome: React.FC = () => {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [resendingId, setResendingId] = useState<string | null>(null);
+  const [resendFeedback, setResendFeedback] = useState<string | null>(null);
 
   // Tablet lock / Portaria PIN unlock modal
   const [showUnlockModal, setShowUnlockModal] = useState<boolean>(false);
@@ -121,7 +166,7 @@ export const KioskHome: React.FC = () => {
     };
   }, [loadCondominiumData]);
 
-  // Continuous live subscription + 1s timer check for 30s auto-gate fallback
+  // Continuous live subscription + 1s timer check (30s for Entrega, 5 min for Delivery)
   useEffect(() => {
     if (!condominiumId) return;
 
@@ -150,11 +195,21 @@ export const KioskHome: React.FC = () => {
     setSelectedType('Entrega');
     setLastDelivery(null);
     setError(null);
+    setResendFeedback(null);
   }, []);
 
-  // Auto-return to blocks screen after 45s without interaction
+  // Auto-return to blocks screen on inactivity (extended for Delivery waiting so courier isn't kicked mid-timer)
   useEffect(() => {
     if (step === 'block' || showLiveDrawer) return;
+
+    const isWaitingDelivery =
+      step === 'success' &&
+      (isDeliveryOrder(lastDelivery) || selectedType === 'Delivery') &&
+      (lastDelivery?.status === 'Aguardando resposta' ||
+        lastDelivery?.status === 'Aguardando' ||
+        lastDelivery?.status === 'Sem resposta');
+
+    const timeoutMs = isWaitingDelivery ? DELIVERY_WAIT_TIMEOUT_MS + 30000 : 45000;
 
     const scheduleReset = () => {
       if (inactivityTimerRef.current) {
@@ -162,7 +217,7 @@ export const KioskHome: React.FC = () => {
       }
       inactivityTimerRef.current = window.setTimeout(() => {
         resetKiosk();
-      }, 45000);
+      }, timeoutMs);
     };
 
     scheduleReset();
@@ -176,17 +231,28 @@ export const KioskHome: React.FC = () => {
         window.clearTimeout(inactivityTimerRef.current);
       }
     };
-  }, [step, showLiveDrawer, resetKiosk]);
+  }, [step, showLiveDrawer, resetKiosk, lastDelivery, selectedType]);
 
-  // Only show the two statuses: 'Morador descendo' and 'Deixar na portaria'
+  // Show confirmed statuses + active/unanswered Delivery calls so couriers can track live
   const confirmedLiveDeliveries = useMemo(() => {
     const cutoff = Date.now() - TWO_HOURS_MS;
     return liveDeliveries
       .filter((d) => {
-        const isTwoStatuses =
-          d.status === 'Morador descendo' || d.status === 'Deixar na portaria';
         const isRecent = new Date(d.created_at).getTime() >= cutoff;
-        return isTwoStatuses && isRecent;
+        if (!isRecent) return false;
+        if (d.status === 'Morador descendo' || d.status === 'Deixar na portaria') {
+          return true;
+        }
+        if (
+          isDeliveryOrder(d) &&
+          (d.status === 'Aguardando resposta' ||
+            d.status === 'Aguardando' ||
+            d.status === 'Sem resposta' ||
+            d.status === 'Morador indisponível')
+        ) {
+          return true;
+        }
+        return false;
       })
       .sort((a, b) => {
         const pDiff = getStatusMeta(a.status).priority - getStatusMeta(b.status).priority;
@@ -200,13 +266,39 @@ export const KioskHome: React.FC = () => {
     [confirmedLiveDeliveries]
   );
 
+  const waitingDeliveryCount = useMemo(
+    () =>
+      confirmedLiveDeliveries.filter(
+        (d) => d.status === 'Aguardando resposta' || d.status === 'Aguardando'
+      ).length,
+    [confirmedLiveDeliveries]
+  );
+
   const leaveAtGateCount = useMemo(
     () => confirmedLiveDeliveries.filter((d) => d.status === 'Deixar na portaria').length,
     [confirmedLiveDeliveries]
   );
 
+  const noResponseCount = useMemo(
+    () =>
+      confirmedLiveDeliveries.filter(
+        (d) => d.status === 'Sem resposta' || d.status === 'Morador indisponível'
+      ).length,
+    [confirmedLiveDeliveries]
+  );
+
   const displayedDrawerDeliveries = useMemo(() => {
     if (liveFilter === 'todas') return confirmedLiveDeliveries;
+    if (liveFilter === 'Aguardando resposta') {
+      return confirmedLiveDeliveries.filter(
+        (d) => d.status === 'Aguardando resposta' || d.status === 'Aguardando'
+      );
+    }
+    if (liveFilter === 'Sem resposta') {
+      return confirmedLiveDeliveries.filter(
+        (d) => d.status === 'Sem resposta' || d.status === 'Morador indisponível'
+      );
+    }
     return confirmedLiveDeliveries.filter((d) => d.status === liveFilter);
   }, [confirmedLiveDeliveries, liveFilter]);
 
@@ -240,6 +332,7 @@ export const KioskHome: React.FC = () => {
     if (!selectedUnit) return;
     setLoading(true);
     setError(null);
+    setResendFeedback(null);
     try {
       const created = await dataService.createDelivery({
         condominiumId,
@@ -258,7 +351,33 @@ export const KioskHome: React.FC = () => {
     }
   };
 
+  const handleResendDelivery = async (deliveryId: string) => {
+    if (resendingId) return;
+    setResendingId(deliveryId);
+    setResendFeedback(null);
+    try {
+      const { delivery, sent } = await dataService.resendDeliveryNotification(deliveryId);
+      if (delivery && lastDelivery?.id === delivery.id) {
+        setLastDelivery(delivery);
+      }
+      await loadLiveDeliveries(condominiumId);
+      setResendFeedback(
+        sent
+          ? 'Novo aviso enviado no WhatsApp do morador. Timer de 5 min reiniciado.'
+          : 'Timer de 5 min reiniciado. Verifique se a unidade possui WhatsApp cadastrado.'
+      );
+      window.setTimeout(() => setResendFeedback(null), 5000);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setResendingId(null);
+    }
+  };
+
   const liveStatus = lastDelivery?.status || 'Aguardando resposta';
+  const isCurrentDelivery = lastDelivery
+    ? isDeliveryOrder(lastDelivery)
+    : selectedType === 'Delivery';
 
   const renderUnitCode = (delivery: Delivery) => {
     const blockName = delivery.units?.blocks?.name || '?';
@@ -266,21 +385,27 @@ export const KioskHome: React.FC = () => {
     return `${blockName}-${unitNum}`;
   };
 
+  const renderDeliveryRemainingBadge = (delivery: Delivery) => {
+    if (delivery.status !== 'Aguardando resposta' && delivery.status !== 'Aguardando') {
+      return null;
+    }
+    const waitMs = getWaitDurationMs(delivery);
+    const refMs = getWaitReferenceMs(delivery);
+    const remSec = Math.max(0, Math.ceil((refMs + waitMs - nowMs) / 1000));
+    return isDeliveryOrder(delivery) ? formatCountdown(remSec) : `${remSec}s`;
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-white flex flex-col select-none w-full max-w-full overflow-x-hidden">
       {/* Kiosk Top Bar */}
-      <header className="bg-slate-900/95 backdrop-blur border-b border-slate-800 px-3.5 sm:px-6 py-2.5 sm:py-4 flex items-center justify-between gap-2 sticky top-0 z-30">
+      <header className="bg-slate-900/95 backdrop-blur border-b border-slate-800 px-3.5 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between gap-2 sticky top-0 z-30">
         <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-          <div className="bg-blue-600 p-1.5 sm:p-2.5 rounded-xl sm:rounded-2xl shadow flex-shrink-0">
-            <Package className="w-5 h-5 sm:w-7 sm:h-7 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
-              PORTAFÁCIL
-            </h1>
-            <p className="text-[11px] sm:text-xs text-slate-400 truncate hidden xs:block">
-              {condominium?.name || 'Portaria'} · Totem
+          <BrandLogo size="sm" onDark />
+          <div className="min-w-0 hidden xs:block">
+            <p className="text-xs sm:text-sm font-bold text-slate-200 truncate">
+              {condominium?.name || 'Portaria'}
             </p>
+            <p className="text-[11px] text-slate-400 truncate">Totem de entrada</p>
           </div>
         </div>
 
@@ -330,7 +455,7 @@ export const KioskHome: React.FC = () => {
           </div>
         )}
 
-        {/* STEP 1: SELECT BLOCK (A TO H) + LIVE CALLS SUMMARY */}
+        {/* STEP 1: SELECT BLOCK + LIVE CALLS SUMMARY */}
         {step === 'block' && (
           <div className="space-y-6 sm:space-y-8 animate-fadeIn">
             <div className="text-center space-y-1.5 sm:space-y-2">
@@ -366,7 +491,7 @@ export const KioskHome: React.FC = () => {
               </div>
             )}
 
-            {/* Compact Live Status Panel for Couriers (2 statuses only) */}
+            {/* Compact Live Status Panel for Couriers */}
             <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center space-x-2 min-w-0">
@@ -391,13 +516,14 @@ export const KioskHome: React.FC = () => {
 
               {confirmedLiveDeliveries.length === 0 ? (
                 <div className="py-4 text-center text-xs sm:text-sm text-slate-400">
-                  Nenhuma confirmação de morador no momento.
+                  Nenhuma chamada ou confirmação no momento.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {confirmedLiveDeliveries.slice(0, 4).map((delivery) => {
                     const meta = getStatusMeta(delivery.status);
                     const StatusIcon = meta.Icon;
+                    const remLabel = renderDeliveryRemainingBadge(delivery);
                     return (
                       <div
                         key={delivery.id}
@@ -422,7 +548,10 @@ export const KioskHome: React.FC = () => {
                           className={`w-full inline-flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold ${meta.badgeClass}`}
                         >
                           <StatusIcon className="w-4 h-4 flex-shrink-0" />
-                          <span>{meta.label}</span>
+                          <span>
+                            {meta.label}
+                            {remLabel ? ` (${remLabel})` : ''}
+                          </span>
                         </div>
                       </div>
                     );
@@ -433,7 +562,7 @@ export const KioskHome: React.FC = () => {
           </div>
         )}
 
-        {/* STEP 2: SELECT UNIT NUMBER (16 APARTMENTS PER BLOCK) */}
+        {/* STEP 2: SELECT UNIT NUMBER */}
         {step === 'unit' && (
           <div className="space-y-4 sm:space-y-6 animate-fadeIn">
             <div className="text-center space-y-1.5 sm:space-y-2">
@@ -475,7 +604,7 @@ export const KioskHome: React.FC = () => {
           </div>
         )}
 
-        {/* STEP 3: SIMPLIFIED DELIVERY TYPE (ENTREGA OR DELIVERY) */}
+        {/* STEP 3: DELIVERY TYPE (ENTREGA OR DELIVERY) */}
         {step === 'type' && (
           <div className="space-y-5 sm:space-y-7 animate-fadeIn max-w-2xl mx-auto w-full">
             <div className="text-center space-y-1.5 sm:space-y-2">
@@ -493,30 +622,30 @@ export const KioskHome: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
               <button
                 onClick={() => handleSelectType('Entrega')}
-                className="min-h-[140px] sm:min-h-[190px] p-6 bg-slate-900 hover:bg-blue-600 border-2 border-slate-800 hover:border-blue-400 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 transition-all shadow-xl active:scale-95 group"
+                className="min-h-[155px] sm:min-h-[205px] p-6 bg-slate-900 hover:bg-blue-600 border-2 border-slate-800 hover:border-blue-400 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 transition-all shadow-xl active:scale-95 group"
               >
                 <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-blue-600/20 group-hover:bg-white/20 text-blue-400 group-hover:text-white flex items-center justify-center transition-colors">
                   <Package className="w-8 h-8 sm:w-9 sm:h-9" />
                 </div>
-                <div>
+                <div className="space-y-1">
                   <div className="text-2xl sm:text-3xl font-extrabold">Entrega</div>
-                  <div className="text-xs sm:text-sm text-slate-400 group-hover:text-blue-100 mt-1">
-                    Encomendas, pacotes e caixas
+                  <div className="text-xs sm:text-sm text-slate-400 group-hover:text-blue-100">
+                    Encomendas e pacotes · 30s ou portaria
                   </div>
                 </div>
               </button>
 
               <button
                 onClick={() => handleSelectType('Delivery')}
-                className="min-h-[140px] sm:min-h-[190px] p-6 bg-slate-900 hover:bg-emerald-600 border-2 border-slate-800 hover:border-emerald-400 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 transition-all shadow-xl active:scale-95 group"
+                className="min-h-[155px] sm:min-h-[205px] p-6 bg-slate-900 hover:bg-emerald-600 border-2 border-slate-800 hover:border-emerald-400 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 transition-all shadow-xl active:scale-95 group"
               >
                 <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-600/20 group-hover:bg-white/20 text-emerald-400 group-hover:text-white flex items-center justify-center transition-colors">
                   <ShoppingBag className="w-8 h-8 sm:w-9 sm:h-9" />
                 </div>
-                <div>
+                <div className="space-y-1">
                   <div className="text-2xl sm:text-3xl font-extrabold">Delivery</div>
-                  <div className="text-xs sm:text-sm text-slate-400 group-hover:text-emerald-100 mt-1">
-                    Comida, mercado e entrega rápida
+                  <div className="text-xs sm:text-sm text-slate-400 group-hover:text-emerald-100">
+                    Comida e mercado · Morador confirma descida (5 min)
                   </div>
                 </div>
               </button>
@@ -536,15 +665,24 @@ export const KioskHome: React.FC = () => {
               </h2>
             </div>
 
-            <div className="bg-slate-900 border-2 border-blue-500 rounded-3xl p-6 sm:p-9 shadow-2xl space-y-3">
-              <div className="text-xs font-semibold text-blue-400 uppercase tracking-widest">
-                Unidade Destino
+            <div
+              className={`bg-slate-900 border-2 rounded-3xl p-6 sm:p-9 shadow-2xl space-y-3 ${
+                selectedType === 'Delivery' ? 'border-emerald-500' : 'border-blue-500'
+              }`}
+            >
+              <div className="text-xs font-semibold text-blue-400">
+                Unidade de destino
               </div>
               <div className="text-5xl sm:text-7xl font-extrabold tracking-wider text-white font-mono tabular-nums">
                 {selectedBlock?.name}-{selectedUnit?.number}
               </div>
               <p className="text-sm sm:text-base text-slate-300">
                 Tipo: <span className="font-bold text-white">{selectedType}</span>
+              </p>
+              <p className="text-xs text-slate-400 pt-1">
+                {selectedType === 'Delivery'
+                  ? 'O morador será avisado no WhatsApp com até 5 minutos para confirmar que está descendo.'
+                  : 'O morador tem 30 segundos para responder ou entra automaticamente como Deixar na portaria.'}
               </p>
             </div>
 
@@ -581,12 +719,18 @@ export const KioskHome: React.FC = () => {
                 <CheckCircle2 className="w-9 h-9" />
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-emerald-400 tracking-tight pt-1">
-                {selectedType} Registrada
+                {selectedType === 'Delivery' ? 'Delivery Chamado' : 'Entrega Registrada'}
               </h2>
               <div className="text-4xl sm:text-5xl font-extrabold text-white font-mono tabular-nums">
                 {selectedBlock?.name}-{selectedUnit?.number}
               </div>
             </div>
+
+            {resendFeedback && (
+              <div className="bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 px-4 py-2.5 rounded-2xl text-xs font-semibold">
+                {resendFeedback}
+              </div>
+            )}
 
             {/* Live Resident Confirmation Card */}
             <div
@@ -595,6 +739,8 @@ export const KioskHome: React.FC = () => {
                   ? 'bg-blue-950/70 border-blue-400'
                   : liveStatus === 'Deixar na portaria'
                   ? 'bg-amber-950/60 border-amber-400'
+                  : liveStatus === 'Sem resposta' || liveStatus === 'Morador indisponível'
+                  ? 'bg-red-950/60 border-red-400'
                   : 'bg-slate-900 border-slate-800'
               }`}
             >
@@ -603,7 +749,9 @@ export const KioskHome: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   <span>Resposta do morador ao vivo</span>
                 </span>
-                <span className="text-slate-400 font-mono">Ao vivo</span>
+                <span className="text-slate-400 font-mono">
+                  {isCurrentDelivery ? 'Delivery' : 'Entrega'}
+                </span>
               </div>
 
               {liveStatus === 'Morador descendo' ? (
@@ -614,9 +762,53 @@ export const KioskHome: React.FC = () => {
                       Morador está descendo!
                     </div>
                     <div className="text-xs text-blue-200">
-                      Aguarde na portaria para entregar ao morador.
+                      Aguarde na entrada para entregar diretamente ao morador.
                     </div>
                   </div>
+                </div>
+              ) : liveStatus === 'Morador indisponível' ? (
+                <div className="space-y-3 pt-1 text-red-200">
+                  <div className="flex items-center space-x-3">
+                    <XCircle className="w-7 h-7 text-red-400 flex-shrink-0" />
+                    <div>
+                      <div className="text-base sm:text-lg font-extrabold text-white">
+                        Morador não pode receber agora
+                      </div>
+                      <div className="text-xs text-red-200">
+                        Este Delivery não fica na portaria. Entre em contato pelo aplicativo de delivery ou siga a devolução.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : liveStatus === 'Sem resposta' ? (
+                <div className="space-y-3 pt-1 text-red-200">
+                  <div className="flex items-center space-x-3">
+                    <AlertTriangle className="w-7 h-7 text-red-400 flex-shrink-0" />
+                    <div>
+                      <div className="text-base sm:text-lg font-extrabold text-white">
+                        Sem resposta após 5 minutos
+                      </div>
+                      <div className="text-xs text-red-200">
+                        Delivery exige confirmação do morador e não fica na portaria. Você pode reenviar o aviso no WhatsApp ou acionar o cliente pelo app.
+                      </div>
+                    </div>
+                  </div>
+
+                  {lastDelivery && (
+                    <button
+                      type="button"
+                      disabled={resendingId === lastDelivery.id}
+                      onClick={() => handleResendDelivery(lastDelivery.id)}
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Send className="w-4 h-4 shrink-0" />
+                      <span>
+                        {resendingId === lastDelivery.id
+                          ? 'Reenviando aviso...'
+                          : 'Reenviar aviso no WhatsApp'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               ) : liveStatus === 'Deixar na portaria' ? (
                 <div className="flex items-center space-x-3 pt-1 text-amber-200">
@@ -634,39 +826,72 @@ export const KioskHome: React.FC = () => {
                 </div>
               ) : (
                 (() => {
-                  const createdAtMs = lastDelivery
-                    ? new Date(lastDelivery.created_at).getTime()
-                    : nowMs;
+                  const waitDurationMs = isCurrentDelivery
+                    ? DELIVERY_WAIT_TIMEOUT_MS
+                    : AUTO_LEAVE_AT_GATE_MS;
+                  const totalSec = Math.round(waitDurationMs / 1000);
+                  const refMs = lastDelivery ? getWaitReferenceMs(lastDelivery) : nowMs;
+                  const elapsedSec = Math.max(0, Math.floor((nowMs - refMs) / 1000));
                   const remainingSec = Math.max(
                     0,
-                    Math.ceil((createdAtMs + AUTO_LEAVE_AT_GATE_MS - nowMs) / 1000)
+                    Math.ceil((refMs + waitDurationMs - nowMs) / 1000)
                   );
-                  const progressPct = Math.min(100, Math.max(0, (remainingSec / 30) * 100));
+                  const progressPct = Math.min(100, Math.max(0, (remainingSec / totalSec) * 100));
 
                   return (
                     <div className="space-y-3 pt-1">
                       <div className="flex items-center justify-between gap-3 text-slate-300">
                         <div className="flex items-center space-x-3 min-w-0">
-                          <Clock className="w-6 h-6 text-amber-400 flex-shrink-0" />
+                          <Clock
+                            className={`w-6 h-6 flex-shrink-0 ${
+                              isCurrentDelivery ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          />
                           <div className="min-w-0">
                             <div className="text-sm sm:text-base font-bold text-white">
                               WhatsApp enviado ao morador
                             </div>
                             <div className="text-xs text-slate-400">
-                              Sem resposta em {remainingSec}s, entra como Deixar na portaria.
+                              {isCurrentDelivery
+                                ? 'Aguardando confirmação de descida (Delivery não fica na portaria).'
+                                : `Sem resposta em ${remainingSec}s, entra como Deixar na portaria.`}
                             </div>
                           </div>
                         </div>
-                        <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 font-mono text-sm font-extrabold tabular-nums flex-shrink-0">
-                          {remainingSec}s
+                        <span
+                          className={`px-2.5 py-1 rounded-xl border font-mono text-sm font-extrabold tabular-nums flex-shrink-0 ${
+                            isCurrentDelivery
+                              ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                              : 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                          }`}
+                        >
+                          {isCurrentDelivery ? formatCountdown(remainingSec) : `${remainingSec}s`}
                         </span>
                       </div>
                       <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-amber-400 transition-all duration-500"
+                          className={`h-full transition-all duration-500 ${
+                            isCurrentDelivery ? 'bg-emerald-400' : 'bg-amber-400'
+                          }`}
                           style={{ width: `${progressPct}%` }}
                         />
                       </div>
+
+                      {isCurrentDelivery && lastDelivery && elapsedSec >= 45 && (
+                        <button
+                          type="button"
+                          disabled={resendingId === lastDelivery.id}
+                          onClick={() => handleResendDelivery(lastDelivery.id)}
+                          className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Send className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {resendingId === lastDelivery.id
+                              ? 'Reenviando...'
+                              : 'Reenviar lembrete no WhatsApp'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   );
                 })()
@@ -681,6 +906,7 @@ export const KioskHome: React.FC = () => {
                     setSelectedUnit(null);
                     setLastDelivery(null);
                     setError(null);
+                    setResendFeedback(null);
                     setStep('unit');
                   }}
                   className="w-full min-h-[54px] px-6 py-3.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold rounded-2xl text-base transition-all shadow-lg"
@@ -722,7 +948,7 @@ export const KioskHome: React.FC = () => {
         </button>
       </footer>
 
-      {/* FULL LIVE STATUS DRAWER / MODAL FOR COURIERS (2 STATUSES ONLY, NO OVERLAP) */}
+      {/* FULL LIVE STATUS DRAWER / MODAL FOR COURIERS */}
       {showLiveDrawer && (
         <div
           onClick={() => setShowLiveDrawer(false)}
@@ -741,7 +967,7 @@ export const KioskHome: React.FC = () => {
                     Status das Entregas ao Vivo
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Morador descendo ou Deixar na portaria
+                    Acompanhe encomendas e deliveries em tempo real
                   </p>
                 </div>
               </div>
@@ -756,7 +982,7 @@ export const KioskHome: React.FC = () => {
               </button>
             </div>
 
-            {/* Filter Toggle (strictly the two statuses + Todos) */}
+            {/* Filter Toggle */}
             <div className="px-4 sm:px-5 py-3 bg-slate-950/60 border-b border-slate-800 flex items-center gap-2 overflow-x-auto">
               <button
                 type="button"
@@ -778,7 +1004,18 @@ export const KioskHome: React.FC = () => {
                     : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
               >
-                Morador descendo ({descendingCount})
+                Descendo ({descendingCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveFilter('Aguardando resposta')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap flex-shrink-0 ${
+                  liveFilter === 'Aguardando resposta'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                Delivery aguardando ({waitingDeliveryCount})
               </button>
               <button
                 type="button"
@@ -789,12 +1026,31 @@ export const KioskHome: React.FC = () => {
                     : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
               >
-                Deixar na portaria ({leaveAtGateCount})
+                Portaria ({leaveAtGateCount})
               </button>
+              {noResponseCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLiveFilter('Sem resposta')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap flex-shrink-0 ${
+                    liveFilter === 'Sem resposta'
+                      ? 'bg-red-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Sem resposta ({noResponseCount})
+                </button>
+              )}
             </div>
 
-            {/* Live List (Stacked cleanly on mobile, zero text overlap) */}
+            {/* Live List */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+              {resendFeedback && (
+                <div className="bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 px-3.5 py-2.5 rounded-xl text-xs font-semibold">
+                  {resendFeedback}
+                </div>
+              )}
+
               {displayedDrawerDeliveries.length === 0 ? (
                 <div className="py-12 text-center space-y-2">
                   <Package className="w-10 h-10 text-slate-600 mx-auto" />
@@ -802,51 +1058,76 @@ export const KioskHome: React.FC = () => {
                     Nenhuma entrega nesta lista
                   </p>
                   <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                    Assim que o morador responder "Morador descendo" ou "Deixar na portaria", aparecerá aqui ao vivo.
+                    Chamadas de Delivery e confirmações de moradores aparecerão aqui ao vivo.
                   </p>
                 </div>
               ) : (
                 displayedDrawerDeliveries.map((delivery) => {
                   const meta = getStatusMeta(delivery.status);
                   const StatusIcon = meta.Icon;
+                  const remLabel = renderDeliveryRemainingBadge(delivery);
+                  const canResend =
+                    isDeliveryOrder(delivery) && delivery.status === 'Sem resposta';
+
                   return (
                     <div
                       key={delivery.id}
-                      className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border transition-all ${meta.rowClass}`}
+                      className={`flex flex-col gap-3 p-3.5 sm:p-4 rounded-2xl border transition-all ${meta.rowClass}`}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="min-w-[68px] text-center px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-lg sm:text-xl font-extrabold text-white tabular-nums flex-shrink-0">
-                          {renderUnitCode(delivery)}
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="min-w-[68px] text-center px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-lg sm:text-xl font-extrabold text-white tabular-nums flex-shrink-0">
+                            {renderUnitCode(delivery)}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="text-sm sm:text-base font-extrabold text-white">
+                              Bloco {delivery.units?.blocks?.name || '?'} · AP{' '}
+                              {delivery.units?.number || '--'}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                              <span>{delivery.carrier || 'Entrega'}</span>
+                              <span>·</span>
+                              <span className="font-mono tabular-nums">
+                                Chamada {formatHour(delivery.created_at)}
+                              </span>
+                              {delivery.resident_responded_at && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-slate-300 font-mono tabular-nums">
+                                    Resp. {formatHour(delivery.resident_responded_at)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="text-sm sm:text-base font-extrabold text-white">
-                            Bloco {delivery.units?.blocks?.name || '?'} · AP{' '}
-                            {delivery.units?.number || '--'}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-                            <span>{delivery.carrier || 'Entrega'}</span>
-                            <span>·</span>
-                            <span className="font-mono tabular-nums">
-                              Chamada {formatHour(delivery.created_at)}
-                            </span>
-                            {delivery.resident_responded_at && (
-                              <>
-                                <span>·</span>
-                                <span className="text-slate-300 font-mono tabular-nums">
-                                  Resp. {formatHour(delivery.resident_responded_at)}
-                                </span>
-                              </>
-                            )}
-                          </div>
+
+                        <div
+                          className={`w-full sm:w-auto inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap flex-shrink-0 ${meta.badgeClass}`}
+                        >
+                          <StatusIcon className="w-4 h-4 flex-shrink-0" />
+                          <span>
+                            {meta.label}
+                            {remLabel ? ` (${remLabel})` : ''}
+                          </span>
                         </div>
                       </div>
 
-                      <div
-                        className={`w-full sm:w-auto inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap flex-shrink-0 ${meta.badgeClass}`}
-                      >
-                        <StatusIcon className="w-4 h-4 flex-shrink-0" />
-                        <span>{meta.label}</span>
-                      </div>
+                      {canResend && (
+                        <button
+                          type="button"
+                          disabled={resendingId === delivery.id}
+                          onClick={() => handleResendDelivery(delivery.id)}
+                          className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Send className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {resendingId === delivery.id
+                              ? 'Reenviando...'
+                              : 'Reenviar aviso no WhatsApp'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   );
                 })

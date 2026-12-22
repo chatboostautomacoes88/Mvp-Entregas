@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { dataService, AUTO_LEAVE_AT_GATE_MS } from '../services/dataService';
+import {
+  dataService,
+  isDeliveryOrder,
+  getWaitDurationMs,
+  getWaitReferenceMs,
+  formatCountdown,
+} from '../services/dataService';
 import { notificationService, WhatsAppInstanceState } from '../services/notificationService';
 import { Condominium, Delivery, DeliveryStatus, Unit, Block } from '../types';
 import {
@@ -30,6 +36,8 @@ import {
   Wifi,
   WifiOff,
   LogOut,
+  AlertTriangle,
+  XCircle,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -95,6 +103,7 @@ export const AdminDashboard: React.FC = () => {
   const [renamingBlockId, setRenamingBlockId] = useState<string | null>(null);
   const [renameBlockValue, setRenameBlockValue] = useState<string>('');
   const [savingBlockName, setSavingBlockName] = useState<boolean>(false);
+  const [resendingDeliveryId, setResendingDeliveryId] = useState<string | null>(null);
 
   const loadDeliveries = useCallback(async (condId?: string) => {
     try {
@@ -244,9 +253,26 @@ export const AdminDashboard: React.FC = () => {
 
   const handleToggleStatus = async (delivery: Delivery) => {
     const nextStatus: DeliveryStatus =
-      delivery.status === 'Retirada' ? 'Deixar na portaria' : 'Retirada';
+      delivery.status === 'Retirada'
+        ? isDeliveryOrder(delivery)
+          ? 'Sem resposta'
+          : 'Deixar na portaria'
+        : 'Retirada';
     await dataService.updateDeliveryStatus(delivery.id, nextStatus);
     await loadDeliveries(condominiumId);
+  };
+
+  const handleResendDelivery = async (deliveryId: string) => {
+    if (resendingDeliveryId) return;
+    setResendingDeliveryId(deliveryId);
+    try {
+      await dataService.resendDeliveryNotification(deliveryId);
+      await loadDeliveries(condominiumId);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setResendingDeliveryId(null);
+    }
   };
 
   const handleCreateUnit = async (e: React.FormEvent) => {
@@ -426,14 +452,22 @@ export const AdminDashboard: React.FC = () => {
   ).length;
   const pendingCount = deliveries.filter((d) => {
     const s = normalizeStatus(d.status);
-    return s === 'Aguardando resposta' || s === 'Deixar na portaria';
+    return (
+      s === 'Aguardando resposta' ||
+      s === 'Deixar na portaria' ||
+      s === 'Sem resposta'
+    );
   }).length;
   const withdrawnCount = deliveries.filter((d) => normalizeStatus(d.status) === 'Retirada').length;
 
   // Filtered deliveries
   const filteredDeliveries = deliveries.filter((d) => {
     const normalized = normalizeStatus(d.status);
-    const matchesStatus = statusFilter === 'all' || normalized === statusFilter;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'Sem resposta'
+        ? normalized === 'Sem resposta' || normalized === 'Morador indisponível'
+        : normalized === statusFilter);
     const unitText = d.units ? `${d.units.blocks?.name}-${d.units.number}` : '';
     const carrierText = d.carrier || '';
     const query = searchQuery.toLowerCase();
@@ -479,6 +513,22 @@ export const AdminDashboard: React.FC = () => {
         </span>
       );
     }
+    if (status === 'Sem resposta') {
+      return (
+        <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-red-700">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>Sem resposta (5 min)</span>
+        </span>
+      );
+    }
+    if (status === 'Morador indisponível') {
+      return (
+        <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-red-700">
+          <XCircle className="w-4 h-4 flex-shrink-0" />
+          <span>Morador indisponível</span>
+        </span>
+      );
+    }
     if (status === 'Retirada') {
       return (
         <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-emerald-700">
@@ -487,14 +537,18 @@ export const AdminDashboard: React.FC = () => {
         </span>
       );
     }
-    const remainingSec = Math.max(
-      0,
-      Math.ceil((new Date(delivery.created_at).getTime() + AUTO_LEAVE_AT_GATE_MS - nowMs) / 1000)
-    );
+    const isDel = isDeliveryOrder(delivery);
+    const waitMs = getWaitDurationMs(delivery);
+    const refMs = getWaitReferenceMs(delivery);
+    const remainingSec = Math.max(0, Math.ceil((refMs + waitMs - nowMs) / 1000));
     return (
-      <span className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600">
-        <Clock className="w-4 h-4 text-amber-500 flex-shrink-0" />
-        <span>WhatsApp enviado · {remainingSec}s</span>
+      <span className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 font-mono tabular-nums">
+        <Clock className={`w-4 h-4 flex-shrink-0 ${isDel ? 'text-emerald-600' : 'text-amber-500'}`} />
+        <span>
+          {isDel
+            ? `Delivery aguardando · ${formatCountdown(remainingSec)}`
+            : `WhatsApp enviado · ${remainingSec}s`}
+        </span>
       </span>
     );
   };
@@ -543,7 +597,7 @@ export const AdminDashboard: React.FC = () => {
               <strong className="font-extrabold">Plano suspenso:</strong> o plano deste condomínio está temporariamente suspenso. Entre em contato com o administrador do sistema para regularizar.
             </div>
             <a
-              href="https://wa.me/5512997759925?text=Ol%C3%A1!%20Preciso%20regularizar%20o%20plano%20do%20meu%20condom%C3%ADnio%20no%20Receba%C3%AD."
+              href="https://wa.me/5512997759924?text=Ol%C3%A1!%20Preciso%20regularizar%20o%20plano%20do%20meu%20condom%C3%ADnio%20no%20Receba%C3%AD."
               target="_blank"
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold whitespace-nowrap text-center transition-colors"
@@ -631,18 +685,6 @@ export const AdminDashboard: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveTab('whatsapp')}
-            className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'whatsapp'
-                ? 'border-emerald-600 text-emerald-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <QrCode className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
-            <span>WhatsApp</span>
-          </button>
-
-          <button
             onClick={() => setActiveTab('routes')}
             className={`pb-3 sm:pb-4 font-bold text-sm sm:text-base transition-colors border-b-2 flex items-center space-x-2 whitespace-nowrap ${
               activeTab === 'routes'
@@ -676,7 +718,8 @@ export const AdminDashboard: React.FC = () => {
                   { key: 'all', label: 'Todas' },
                   { key: 'Morador descendo', label: 'Descendo' },
                   { key: 'Deixar na portaria', label: 'Portaria' },
-                  { key: 'Aguardando resposta', label: 'Sem resposta' },
+                  { key: 'Aguardando resposta', label: 'Aguardando' },
+                  { key: 'Sem resposta', label: 'Sem resposta' },
                   { key: 'Retirada', label: 'Retiradas' },
                 ].map((f) => (
                   <button
@@ -716,6 +759,11 @@ export const AdminDashboard: React.FC = () => {
                   const normalized = normalizeStatus(delivery.status);
                   const isLeaveAtGate = normalized === 'Deixar na portaria';
                   const isWithdrawn = normalized === 'Retirada';
+                  const isDeliveryNoResp =
+                    normalized === 'Sem resposta' || normalized === 'Morador indisponível';
+                  const canResend =
+                    isDeliveryOrder(delivery) &&
+                    (normalized === 'Sem resposta' || normalized === 'Aguardando resposta');
 
                   return (
                     <div
@@ -738,18 +786,42 @@ export const AdminDashboard: React.FC = () => {
 
                       <div>{renderStatusLabel(delivery)}</div>
 
-                      {(isLeaveAtGate || isWithdrawn) && (
-                        <div className="pt-1">
-                          <button
-                            onClick={() => handleToggleStatus(delivery)}
-                            className={`w-full min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold transition-all shadow-sm ${
-                              isLeaveAtGate
-                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {isLeaveAtGate ? 'Marcar como Retirada' : 'Reabrir'}
-                          </button>
+                      {(isLeaveAtGate || isWithdrawn || isDeliveryNoResp || canResend) && (
+                        <div className="pt-1 flex flex-wrap gap-2">
+                          {canResend && (
+                            <button
+                              type="button"
+                              disabled={resendingDeliveryId === delivery.id}
+                              onClick={() => handleResendDelivery(delivery.id)}
+                              className="flex-1 min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition-all shadow-sm inline-flex items-center justify-center gap-1.5"
+                            >
+                              <Send className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {resendingDeliveryId === delivery.id
+                                  ? 'Reenviando...'
+                                  : 'Reenviar aviso'}
+                              </span>
+                            </button>
+                          )}
+                          {(isLeaveAtGate || isWithdrawn || isDeliveryNoResp) && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStatus(delivery)}
+                              className={`flex-1 min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold transition-all shadow-sm ${
+                                isLeaveAtGate
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                  : isDeliveryNoResp
+                                  ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {isLeaveAtGate
+                                ? 'Marcar como Retirada'
+                                : isDeliveryNoResp
+                                ? 'Encerrar'
+                                : 'Reabrir'}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -799,6 +871,11 @@ export const AdminDashboard: React.FC = () => {
                         const normalized = normalizeStatus(delivery.status);
                         const isLeaveAtGate = normalized === 'Deixar na portaria';
                         const isWithdrawn = normalized === 'Retirada';
+                        const isDeliveryNoResp =
+                          normalized === 'Sem resposta' || normalized === 'Morador indisponível';
+                        const canResend =
+                          isDeliveryOrder(delivery) &&
+                          (normalized === 'Sem resposta' || normalized === 'Aguardando resposta');
 
                         return (
                           <tr key={delivery.id} className="hover:bg-slate-50/80 transition-colors">
@@ -817,24 +894,49 @@ export const AdminDashboard: React.FC = () => {
                             </td>
                             <td className="py-4 px-6">{renderStatusLabel(delivery)}</td>
                             <td className="py-4 px-6 text-right">
-                              {isLeaveAtGate || isWithdrawn ? (
-                                <button
-                                  onClick={() => handleToggleStatus(delivery)}
-                                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm ${
-                                    isLeaveAtGate
-                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                                      : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
-                                  }`}
-                                >
-                                  {isLeaveAtGate ? 'Marcar como Retirada' : 'Reabrir'}
-                                </button>
-                              ) : (
-                                <span className="text-xs text-slate-400">
-                                  {normalized === 'Morador descendo'
-                                    ? 'Retirada direta'
-                                    : 'Envio automático WhatsApp'}
-                                </span>
-                              )}
+                              <div className="inline-flex items-center justify-end gap-2">
+                                {canResend && (
+                                  <button
+                                    type="button"
+                                    disabled={resendingDeliveryId === delivery.id}
+                                    onClick={() => handleResendDelivery(delivery.id)}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition-all shadow-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    <Send className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {resendingDeliveryId === delivery.id
+                                        ? 'Reenviando...'
+                                        : 'Reenviar aviso'}
+                                    </span>
+                                  </button>
+                                )}
+
+                                {isLeaveAtGate || isWithdrawn || isDeliveryNoResp ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleStatus(delivery)}
+                                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm whitespace-nowrap ${
+                                      isLeaveAtGate
+                                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                        : isDeliveryNoResp
+                                        ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                        : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                                    }`}
+                                  >
+                                    {isLeaveAtGate
+                                      ? 'Marcar como Retirada'
+                                      : isDeliveryNoResp
+                                      ? 'Encerrar'
+                                      : 'Reabrir'}
+                                  </button>
+                                ) : !canResend ? (
+                                  <span className="text-xs text-slate-400">
+                                    {normalized === 'Morador descendo'
+                                      ? 'Retirada direta'
+                                      : 'Envio automático WhatsApp'}
+                                  </span>
+                                ) : null}
+                              </div>
                             </td>
                           </tr>
                         );

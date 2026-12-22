@@ -119,7 +119,11 @@ export const notificationService = {
     }
   },
 
-  async sendDeliveryNotification(delivery: Delivery, slug?: string): Promise<boolean> {
+  async sendDeliveryNotification(
+    delivery: Delivery,
+    slug?: string,
+    isReminder = false
+  ): Promise<boolean> {
     try {
       const phone = delivery.units?.whatsapp?.trim();
       if (!phone) {
@@ -130,10 +134,23 @@ export const notificationService = {
       const unitLabel = delivery.units
         ? `${delivery.units.blocks?.name || ''}-${delivery.units.number}`
         : 'sua unidade';
+      const residentLabel = delivery.units?.resident_name || 'Morador(a)';
+      const isDeliveryOrder = delivery.carrier === 'Delivery';
 
-      const message = `Olá ${delivery.units?.resident_name || 'Morador(a)'}! Sua entrega (${
-        delivery.carrier || 'Encomenda'
-      }) chegou na portaria para a unidade ${unitLabel}.\n\nConfirme em até 30 segundos se está descendo ou se pode deixar na portaria:\n${confirmUrl}`;
+      let message: string;
+      if (isDeliveryOrder) {
+        message = isReminder
+          ? `Lembrete de Delivery — ${residentLabel}! O entregador do seu Delivery continua aguardando na entrada para a unidade ${unitLabel}.\n\nConfirme pelo link abaixo se você está descendo para retirar (entregas de Delivery exigem confirmação direta):\n${confirmUrl}`
+          : `Olá ${residentLabel}! Seu Delivery chegou na entrada para a unidade ${unitLabel}.\n\nPor favor, confirme em até 5 minutos se está descendo para retirar (entregas de Delivery não ficam na portaria):\n${confirmUrl}`;
+      } else {
+        message = isReminder
+          ? `Lembrete de Entrega — ${residentLabel}! Sua encomenda (${
+              delivery.carrier || 'Entrega'
+            }) chegou na portaria para a unidade ${unitLabel}.\n\nConfirme pelo link abaixo:\n${confirmUrl}`
+          : `Olá ${residentLabel}! Sua entrega (${
+              delivery.carrier || 'Encomenda'
+            }) chegou na portaria para a unidade ${unitLabel}.\n\nConfirme em até 30 segundos se está descendo ou se pode deixar na portaria:\n${confirmUrl}`;
+      }
 
       const result = await this.dispatchWhatsApp(phone, message, slug);
       if (!result.ok) {

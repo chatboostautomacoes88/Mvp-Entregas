@@ -1,5 +1,14 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { Condominium, Block, Unit, Delivery, DeliveryStatus, PlanTier, PlanStatus } from '../types';
+import {
+  Condominium,
+  Block,
+  Unit,
+  Delivery,
+  DeliveryStatus,
+  PlanTier,
+  PlanStatus,
+  PRICE_PER_UNIT_BRL,
+} from '../types';
 import { notificationService } from './notificationService';
 
 const TENANTS_STORAGE_KEY = 'portafacil_tenants_v1';
@@ -11,6 +20,29 @@ const DELIVERIES_STORAGE_KEY = 'portafacil_deliveries_v4';
 const LIVE_CHANNEL_NAME = 'portafacil_deliveries_live';
 
 export const AUTO_LEAVE_AT_GATE_MS = 30000;
+export const DELIVERY_WAIT_TIMEOUT_MS = 300000; // 5 minutos para Delivery
+
+export function isDeliveryOrder(delivery?: Pick<Delivery, 'carrier'> | null): boolean {
+  return delivery?.carrier === 'Delivery';
+}
+
+export function getWaitDurationMs(delivery?: Pick<Delivery, 'carrier'> | null): number {
+  return isDeliveryOrder(delivery) ? DELIVERY_WAIT_TIMEOUT_MS : AUTO_LEAVE_AT_GATE_MS;
+}
+
+export function getWaitReferenceMs(
+  delivery?: Pick<Delivery, 'created_at' | 'received_at'> | null
+): number {
+  const ref = delivery?.received_at || delivery?.created_at;
+  return ref ? new Date(ref).getTime() : Date.now();
+}
+
+export function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export type UnitPattern = '16_padrao' | '12_padrao' | '8_padrao';
 
@@ -41,9 +73,9 @@ const DEMO_CONDOMINIUM: Condominium = {
   pin: '1234',
   blocks_count: 8,
   units_per_block: 16,
-  plan_tier: 'Profissional',
+  plan_tier: 'Plano Único',
   plan_status: 'ativo',
-  plan_price: 199,
+  plan_price: 8 * 16 * PRICE_PER_UNIT_BRL,
   created_at: new Date().toISOString(),
 };
 
@@ -282,16 +314,27 @@ function isPendingStatus(status: string): boolean {
 
 function applyAutoGateTimeout(list: Delivery[]): {
   deliveries: Delivery[];
-  expiredIds: string[];
+  expiredGateIds: string[];
+  expiredNoResponseIds: string[];
 } {
   const now = Date.now();
-  const expiredIds: string[] = [];
+  const expiredGateIds: string[] = [];
+  const expiredNoResponseIds: string[] = [];
 
   const deliveries = list.map((d) => {
     if (isPendingStatus(d.status)) {
-      const elapsed = now - new Date(d.created_at).getTime();
-      if (elapsed >= AUTO_LEAVE_AT_GATE_MS) {
-        expiredIds.push(d.id);
+      const refMs = getWaitReferenceMs(d);
+      const elapsed = now - refMs;
+      if (isDeliveryOrder(d)) {
+        if (elapsed >= DELIVERY_WAIT_TIMEOUT_MS) {
+          expiredNoResponseIds.push(d.id);
+          return {
+            ...d,
+            status: 'Sem resposta' as DeliveryStatus,
+          };
+        }
+      } else if (elapsed >= AUTO_LEAVE_AT_GATE_MS) {
+        expiredGateIds.push(d.id);
         return {
           ...d,
           status: 'Deixar na portaria' as DeliveryStatus,
@@ -301,7 +344,7 @@ function applyAutoGateTimeout(list: Delivery[]): {
     return d;
   });
 
-  return { deliveries, expiredIds };
+  return { deliveries, expiredGateIds, expiredNoResponseIds };
 }
 
 export interface CreateDeliveryPayload {
@@ -425,15 +468,13 @@ export const dataService = {
       return custom || ALPHABET[idx] || `${idx + 1}`;
     });
 
-    const planTier: PlanTier = payload.plan_tier || 'Profissional';
+    const planTier: PlanTier = payload.plan_tier || 'Plano Único';
     const planStatus: PlanStatus = payload.plan_status || 'ativo';
-    const planPrice = typeof payload.plan_price === 'number' && !Number.isNaN(payload.plan_price)
-      ? payload.plan_price
-      : planTier === 'Essencial'
-      ? 129
-      : planTier === 'Enterprise'
-      ? 349
-      : 199;
+    const totalUnitsCount = blocksCount * unitNumbers.length;
+    const planPrice =
+      typeof payload.plan_price === 'number' && !Number.isNaN(payload.plan_price)
+        ? payload.plan_price
+        : totalUnitsCount * PRICE_PER_UNIT_BRL;
     const planExpiresAt = payload.plan_expires_at?.trim() || '';
     const contactPhone = payload.contact_phone?.trim() || '';
 
@@ -756,12 +797,20 @@ export const dataService = {
           .eq('condominium_id', condominiumId)
           .order('created_at', { ascending: false });
         if (data && !error) {
-          const { deliveries, expiredIds } = applyAutoGateTimeout(data);
-          if (expiredIds.length > 0) {
+          const { deliveries, expiredGateIds, expiredNoResponseIds } = applyAutoGateTimeout(data);
+          if (expiredGateIds.length > 0) {
             await supabase
               .from('deliveries')
               .update({ status: 'Deixar na portaria' })
-              .in('id', expiredIds);
+              .in('id', expiredGateIds);
+          }
+          if (expiredNoResponseIds.length > 0) {
+            await supabase
+              .from('deliveries')
+              .update({ status: 'Sem resposta' })
+              .in('id', expiredNoResponseIds);
+          }
+          if (expiredGateIds.length > 0 || expiredNoResponseIds.length > 0) {
             broadcastLiveChange();
           }
           return deliveries;
@@ -772,8 +821,8 @@ export const dataService = {
     }
 
     const all = readLocalDeliveries();
-    const { deliveries, expiredIds } = applyAutoGateTimeout(all);
-    if (expiredIds.length > 0) {
+    const { deliveries, expiredGateIds, expiredNoResponseIds } = applyAutoGateTimeout(all);
+    if (expiredGateIds.length > 0 || expiredNoResponseIds.length > 0) {
       localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(deliveries));
       broadcastLiveChange();
     }
@@ -795,12 +844,20 @@ export const dataService = {
           .eq('id', deliveryId)
           .single();
         if (data && !error) {
-          const { deliveries, expiredIds } = applyAutoGateTimeout([data]);
-          if (expiredIds.length > 0) {
+          const { deliveries, expiredGateIds, expiredNoResponseIds } = applyAutoGateTimeout([data]);
+          if (expiredGateIds.length > 0) {
             await supabase
               .from('deliveries')
               .update({ status: 'Deixar na portaria' })
-              .in('id', expiredIds);
+              .in('id', expiredGateIds);
+          }
+          if (expiredNoResponseIds.length > 0) {
+            await supabase
+              .from('deliveries')
+              .update({ status: 'Sem resposta' })
+              .in('id', expiredNoResponseIds);
+          }
+          if (expiredGateIds.length > 0 || expiredNoResponseIds.length > 0) {
             broadcastLiveChange();
           }
           return deliveries[0];
@@ -811,8 +868,8 @@ export const dataService = {
     }
 
     const all = readLocalDeliveries();
-    const { deliveries, expiredIds } = applyAutoGateTimeout(all);
-    if (expiredIds.length > 0) {
+    const { deliveries, expiredGateIds, expiredNoResponseIds } = applyAutoGateTimeout(all);
+    if (expiredGateIds.length > 0 || expiredNoResponseIds.length > 0) {
       localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(deliveries));
       broadcastLiveChange();
     }
@@ -887,7 +944,9 @@ export const dataService = {
   async updateDeliveryStatus(deliveryId: string, status: DeliveryStatus): Promise<Delivery | null> {
     const now = new Date().toISOString();
     const isResidentResponse =
-      status === 'Morador descendo' || status === 'Deixar na portaria';
+      status === 'Morador descendo' ||
+      status === 'Deixar na portaria' ||
+      status === 'Morador indisponível';
 
     if (isSupabaseConfigured()) {
       try {
@@ -936,6 +995,64 @@ export const dataService = {
     localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(updated));
     broadcastLiveChange();
     return updatedItem;
+  },
+
+  async resendDeliveryNotification(
+    deliveryId: string
+  ): Promise<{ delivery: Delivery | null; sent: boolean }> {
+    const now = new Date().toISOString();
+    let updatedDelivery: Delivery | null = null;
+
+    if (isSupabaseConfigured()) {
+      try {
+        const { data, error } = await supabase
+          .from('deliveries')
+          .update({
+            status: 'Aguardando resposta',
+            received_at: now,
+          })
+          .eq('id', deliveryId)
+          .select(`
+            *,
+            units (
+              *,
+              blocks (*)
+            )
+          `)
+          .single();
+        if (data && !error) {
+          updatedDelivery = data;
+        }
+      } catch (e) {
+        console.warn('Supabase resend delivery update failed, falling back locally:', e);
+      }
+    }
+
+    if (!updatedDelivery) {
+      const all = readLocalDeliveries();
+      const next = all.map((d) => {
+        if (d.id === deliveryId) {
+          updatedDelivery = {
+            ...d,
+            status: 'Aguardando resposta',
+            received_at: now,
+          };
+          return updatedDelivery;
+        }
+        return d;
+      });
+      localStorage.setItem(DELIVERIES_STORAGE_KEY, JSON.stringify(next));
+    }
+
+    let sent = false;
+    if (updatedDelivery) {
+      const conds = await this.getCondominiums();
+      const condSlug = conds.find((c) => c.id === updatedDelivery?.condominium_id)?.slug;
+      sent = await notificationService.sendDeliveryNotification(updatedDelivery, condSlug, true);
+      broadcastLiveChange();
+    }
+
+    return { delivery: updatedDelivery, sent };
   },
 
   subscribeToDeliveries(onUpdate: () => void): () => void {

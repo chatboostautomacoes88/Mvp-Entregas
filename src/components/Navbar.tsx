@@ -4,7 +4,7 @@ import { Tablet, MessageCircle } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 const ADMIN_WHATSAPP_URL =
-  'https://wa.me/5512997759925?text=Ol%C3%A1!%20Gostaria%20de%20conhecer%20e%20contratar%20o%20sistema%20Receba%C3%AD%20para%20meu%20condom%C3%ADnio.';
+  'https://wa.me/5512997759924?text=Ol%C3%A1!%20Gostaria%20de%20conhecer%20e%20contratar%20o%20sistema%20Receba%C3%AD%20para%20meu%20condom%C3%ADnio.';
 
 export const Navbar: React.FC = () => {
   const location = useLocation();
@@ -79,7 +79,7 @@ export const Navbar: React.FC = () => {
             href="#planos"
             className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
           >
-            Planos
+            Plano
           </a>
         </nav>
 

@@ -1,4 +1,6 @@
-export type PlanTier = 'Essencial' | 'Profissional' | 'Enterprise';
+export const PRICE_PER_UNIT_BRL = 10;
+
+export type PlanTier = 'Plano Único' | 'Essencial' | 'Profissional' | 'Enterprise';
 export type PlanStatus = 'ativo' | 'teste' | 'suspenso';
 
 export interface Condominium {
@@ -39,6 +41,8 @@ export type DeliveryStatus =
   | 'Aguardando resposta'
   | 'Morador descendo'
   | 'Deixar na portaria'
+  | 'Sem resposta'
+  | 'Morador indisponível'
   | 'Retirada'
   | 'Aguardando';
 

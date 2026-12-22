@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { dataService, UnitPattern, UNIT_PATTERNS } from '../services/dataService';
-import { Condominium, PlanStatus, PlanTier } from '../types';
+import { Condominium, PlanStatus, PRICE_PER_UNIT_BRL } from '../types';
 import {
   Shield,
   Plus,
@@ -21,11 +21,13 @@ import { BrandLogo } from './BrandLogo';
 
 const DEFAULT_BLOCK_LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
 
-const PLAN_DEFAULT_PRICES: Record<PlanTier, number> = {
-  Essencial: 129,
-  Profissional: 199,
-  Enterprise: 349,
-};
+function getCondominiumUnitsTotal(cond: Condominium): number {
+  return (cond.blocks_count || 8) * (cond.units_per_block || 16);
+}
+
+function getDefaultMonthlyPrice(unitsCount: number): number {
+  return Math.max(1, unitsCount) * PRICE_PER_UNIT_BRL;
+}
 
 function buildDefaultBlockNames(count: number, previous: string[] = []): string[] {
   return Array.from({ length: count }, (_, idx) => {
@@ -82,9 +84,11 @@ export const SuperAdminDashboard: React.FC = () => {
     UNIT_PATTERNS['16_padrao'].join(', ')
   );
   const [newPin, setNewPin] = useState<string>('1234');
-  const [newPlanTier, setNewPlanTier] = useState<PlanTier>('Profissional');
   const [newPlanStatus, setNewPlanStatus] = useState<PlanStatus>('ativo');
-  const [newPlanPrice, setNewPlanPrice] = useState<string>('199');
+  const [newPlanPrice, setNewPlanPrice] = useState<string>(() =>
+    String(8 * UNIT_PATTERNS['16_padrao'].length * PRICE_PER_UNIT_BRL)
+  );
+  const [newPriceManual, setNewPriceManual] = useState<boolean>(false);
   const [newPlanExpiresAt, setNewPlanExpiresAt] = useState<string>('');
   const [newContactPhone, setNewContactPhone] = useState<string>('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -94,9 +98,8 @@ export const SuperAdminDashboard: React.FC = () => {
   const [editingCond, setEditingCond] = useState<Condominium | null>(null);
   const [editName, setEditName] = useState<string>('');
   const [editPin, setEditPin] = useState<string>('');
-  const [editPlanTier, setEditPlanTier] = useState<PlanTier>('Profissional');
   const [editPlanStatus, setEditPlanStatus] = useState<PlanStatus>('ativo');
-  const [editPlanPrice, setEditPlanPrice] = useState<string>('199');
+  const [editPlanPrice, setEditPlanPrice] = useState<string>('1280');
   const [editPlanExpiresAt, setEditPlanExpiresAt] = useState<string>('');
   const [editContactPhone, setEditContactPhone] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
@@ -236,6 +239,8 @@ export const SuperAdminDashboard: React.FC = () => {
       return trimmed || DEFAULT_BLOCK_LETTERS[idx] || `${idx + 1}`;
     });
 
+    const totalUnits = newBlocksCount * parsedUnits.length;
+    const autoPrice = getDefaultMonthlyPrice(totalUnits);
     const parsedPrice = Number(newPlanPrice.replace(',', '.'));
 
     setCreating(true);
@@ -247,11 +252,9 @@ export const SuperAdminDashboard: React.FC = () => {
         pin: cleanPin,
         customBlockNames: cleanedBlocks,
         customUnitNumbers: parsedUnits,
-        plan_tier: newPlanTier,
+        plan_tier: 'Plano Único',
         plan_status: newPlanStatus,
-        plan_price: Number.isNaN(parsedPrice)
-          ? PLAN_DEFAULT_PRICES[newPlanTier]
-          : parsedPrice,
+        plan_price: Number.isNaN(parsedPrice) || parsedPrice <= 0 ? autoPrice : parsedPrice,
         plan_expires_at: newPlanExpiresAt.trim() || undefined,
         contact_phone: newContactPhone.trim() || undefined,
       });
@@ -263,9 +266,9 @@ export const SuperAdminDashboard: React.FC = () => {
       setNewBlockNames(buildDefaultBlockNames(8));
       setNewUnitPattern('16_padrao');
       setNewCustomUnitsText(UNIT_PATTERNS['16_padrao'].join(', '));
-      setNewPlanTier('Profissional');
       setNewPlanStatus('ativo');
-      setNewPlanPrice('199');
+      setNewPlanPrice(String(8 * UNIT_PATTERNS['16_padrao'].length * PRICE_PER_UNIT_BRL));
+      setNewPriceManual(false);
       setNewPlanExpiresAt('');
       setNewContactPhone('');
 
@@ -280,12 +283,12 @@ export const SuperAdminDashboard: React.FC = () => {
   };
 
   const openEditModal = (cond: Condominium) => {
+    const defaultPrice = getDefaultMonthlyPrice(getCondominiumUnitsTotal(cond));
     setEditingCond(cond);
     setEditName(cond.name);
     setEditPin(cond.pin || '1234');
-    setEditPlanTier(cond.plan_tier || 'Profissional');
     setEditPlanStatus(cond.plan_status || 'ativo');
-    setEditPlanPrice(String(cond.plan_price ?? PLAN_DEFAULT_PRICES[cond.plan_tier || 'Profissional']));
+    setEditPlanPrice(String(cond.plan_price ?? defaultPrice));
     setEditPlanExpiresAt(cond.plan_expires_at || '');
     setEditContactPhone(cond.contact_phone || '');
   };
@@ -295,15 +298,14 @@ export const SuperAdminDashboard: React.FC = () => {
     if (!editingCond || !editName.trim()) return;
     setSavingEdit(true);
     try {
+      const defaultPrice = getDefaultMonthlyPrice(getCondominiumUnitsTotal(editingCond));
       const parsedPrice = Number(editPlanPrice.replace(',', '.'));
       await dataService.updateCondominium(editingCond.id, {
         name: editName.trim(),
         pin: editPin.trim().length >= 4 ? editPin.trim() : editingCond.pin,
-        plan_tier: editPlanTier,
+        plan_tier: 'Plano Único',
         plan_status: editPlanStatus,
-        plan_price: Number.isNaN(parsedPrice)
-          ? PLAN_DEFAULT_PRICES[editPlanTier]
-          : parsedPrice,
+        plan_price: Number.isNaN(parsedPrice) || parsedPrice <= 0 ? defaultPrice : parsedPrice,
         plan_expires_at: editPlanExpiresAt.trim(),
         contact_phone: editContactPhone.trim(),
       });
@@ -446,7 +448,10 @@ export const SuperAdminDashboard: React.FC = () => {
   const trialCount = condominiums.filter((c) => c.plan_status === 'teste').length;
   const mrr = condominiums
     .filter((c) => (c.plan_status || 'ativo') === 'ativo')
-    .reduce((acc, c) => acc + Number(c.plan_price ?? 199), 0);
+    .reduce(
+      (acc, c) => acc + Number(c.plan_price ?? getDefaultMonthlyPrice(getCondominiumUnitsTotal(c))),
+      0
+    );
 
   const filteredConds = condominiums.filter((c) => {
     const status = c.plan_status || 'ativo';
@@ -456,12 +461,13 @@ export const SuperAdminDashboard: React.FC = () => {
     return (
       c.name.toLowerCase().includes(q) ||
       c.slug.toLowerCase().includes(q) ||
-      (c.plan_tier || '').toLowerCase().includes(q) ||
       (c.contact_phone || '').toLowerCase().includes(q)
     );
   });
 
   const parsedNewUnits = parseUnitNumbers(newCustomUnitsText);
+  const totalNewApartments = newBlocksCount * parsedNewUnits.length;
+  const suggestedNewPrice = getDefaultMonthlyPrice(totalNewApartments);
   const previewSlug = newName
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -634,16 +640,17 @@ export const SuperAdminDashboard: React.FC = () => {
                 </div>
 
                 <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-semibold text-slate-900">
-                    Plano {cond.plan_tier || 'Profissional'}
+                  <span className="font-semibold text-slate-900">Plano Único</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900">
+                    {formatBRL(
+                      Number(cond.plan_price ?? getDefaultMonthlyPrice(getCondominiumUnitsTotal(cond)))
+                    )}
+                    /mês
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
-                    {formatBRL(Number(cond.plan_price ?? 199))}/mês
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">
-                    {cond.blocks_count || 8} blocos / {cond.units_per_block || 16} APs
+                    {getCondominiumUnitsTotal(cond)} APs ({cond.blocks_count || 8} blocos)
                   </span>
                   {cond.plan_expires_at && (
                     <>
@@ -733,16 +740,25 @@ export const SuperAdminDashboard: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-5 font-mono text-xs text-slate-700 tabular-nums">
-                        {cond.blocks_count || 8} blocos · {cond.units_per_block || 16} APs/bloco
+                        {getCondominiumUnitsTotal(cond)} APs · {cond.blocks_count || 8} blocos
                         <div className="text-slate-400">PIN: {cond.pin || '1234'}</div>
                       </td>
 
                       <td className="py-3.5 px-5">
                         <div className="font-semibold text-slate-900">
-                          {cond.plan_tier || 'Profissional'}
+                          Plano Único ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatBRL(
+                              Number(
+                                cond.plan_price ??
+                                  getDefaultMonthlyPrice(getCondominiumUnitsTotal(cond))
+                              )
+                            )}
+                            /mês
+                          </span>
                         </div>
                         <div className="text-xs font-mono text-slate-500 tabular-nums">
-                          {formatBRL(Number(cond.plan_price ?? 199))}/mês
+                          Base R$ {PRICE_PER_UNIT_BRL},00/AP
                           {cond.plan_expires_at ? ` · Vence ${cond.plan_expires_at}` : ''}
                         </div>
                       </td>
@@ -891,61 +907,73 @@ export const SuperAdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Plan Controls */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Plano</label>
-                  <select
-                    value={newPlanTier}
-                    onChange={(e) => {
-                      const tier = e.target.value as PlanTier;
-                      setNewPlanTier(tier);
-                      setNewPlanPrice(String(PLAN_DEFAULT_PRICES[tier]));
-                    }}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="Essencial">Essencial</option>
-                    <option value="Profissional">Profissional</option>
-                    <option value="Enterprise">Enterprise</option>
-                  </select>
+              {/* Single Plan Controls (R$ 10/AP auto-calculated) */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-900">
+                    Plano Único · R$ {PRICE_PER_UNIT_BRL},00 por apartamento ativo/mês
+                  </span>
+                  <span className="font-mono text-slate-600 tabular-nums">
+                    {totalNewApartments} APs × R$ {PRICE_PER_UNIT_BRL},00 ={' '}
+                    <strong className="text-slate-900">{formatBRL(suggestedNewPrice)}/mês</strong>
+                  </span>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
-                  <select
-                    value={newPlanStatus}
-                    onChange={(e) => setNewPlanStatus(e.target.value as PlanStatus)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="ativo">Ativo</option>
-                    <option value="teste">Em teste</option>
-                    <option value="suspenso">Suspenso</option>
-                  </select>
-                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                    <select
+                      value={newPlanStatus}
+                      onChange={(e) => setNewPlanStatus(e.target.value as PlanStatus)}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="ativo">Ativo</option>
+                      <option value="teste">Em teste</option>
+                      <option value="suspenso">Suspenso</option>
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Valor (R$/mês)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={newPlanPrice}
-                    onChange={(e) => setNewPlanPrice(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Valor (R$/mês)
+                      </label>
+                      {newPriceManual && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewPriceManual(false);
+                            setNewPlanPrice(String(suggestedNewPrice));
+                          }}
+                          className="text-[11px] font-semibold text-blue-600 hover:underline"
+                        >
+                          Recalcular
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={newPlanPrice}
+                      onChange={(e) => {
+                        setNewPriceManual(true);
+                        setNewPlanPrice(e.target.value);
+                      }}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Vencimento
-                  </label>
-                  <input
-                    type="date"
-                    value={newPlanExpiresAt}
-                    onChange={(e) => setNewPlanExpiresAt(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Vencimento
+                    </label>
+                    <input
+                      type="date"
+                      value={newPlanExpiresAt}
+                      onChange={(e) => setNewPlanExpiresAt(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -961,6 +989,10 @@ export const SuperAdminDashboard: React.FC = () => {
                       const n = Number(e.target.value);
                       setNewBlocksCount(n);
                       setNewBlockNames((prev) => buildDefaultBlockNames(n, prev));
+                      if (!newPriceManual) {
+                        const unitsPerBlock = parseUnitNumbers(newCustomUnitsText).length;
+                        setNewPlanPrice(String(getDefaultMonthlyPrice(n * unitsPerBlock)));
+                      }
                     }}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
@@ -980,8 +1012,14 @@ export const SuperAdminDashboard: React.FC = () => {
                     value={newUnitPattern}
                     onChange={(e) => {
                       const p = e.target.value as UnitPattern;
+                      const nextText = UNIT_PATTERNS[p].join(', ');
                       setNewUnitPattern(p);
-                      setNewCustomUnitsText(UNIT_PATTERNS[p].join(', '));
+                      setNewCustomUnitsText(nextText);
+                      if (!newPriceManual) {
+                        setNewPlanPrice(
+                          String(getDefaultMonthlyPrice(newBlocksCount * UNIT_PATTERNS[p].length))
+                        );
+                      }
                     }}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
@@ -1037,14 +1075,24 @@ export const SuperAdminDashboard: React.FC = () => {
                     Números dos apartamentos por bloco
                   </label>
                   <span className="text-xs font-mono text-slate-500 tabular-nums">
-                    {parsedNewUnits.length} por bloco · {parsedNewUnits.length * newBlocksCount}{' '}
-                    total
+                    {parsedNewUnits.length} por bloco · {totalNewApartments} total
                   </span>
                 </div>
                 <textarea
                   rows={2}
                   value={newCustomUnitsText}
-                  onChange={(e) => setNewCustomUnitsText(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setNewCustomUnitsText(nextVal);
+                    if (!newPriceManual) {
+                      const nextUnitsLen = parseUnitNumbers(nextVal).length;
+                      if (nextUnitsLen > 0) {
+                        setNewPlanPrice(
+                          String(getDefaultMonthlyPrice(newBlocksCount * nextUnitsLen))
+                        );
+                      }
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -1136,64 +1184,65 @@ export const SuperAdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Plano</label>
-                  <select
-                    value={editPlanTier}
-                    onChange={(e) => {
-                      const tier = e.target.value as PlanTier;
-                      setEditPlanTier(tier);
-                      setEditPlanPrice(String(PLAN_DEFAULT_PRICES[tier]));
-                    }}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-900">
+                    Plano Único · {getCondominiumUnitsTotal(editingCond)} APs ativos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditPlanPrice(
+                        String(getDefaultMonthlyPrice(getCondominiumUnitsTotal(editingCond)))
+                      )
+                    }
+                    className="font-semibold text-blue-600 hover:underline font-mono tabular-nums"
                   >
-                    <option value="Essencial">Essencial</option>
-                    <option value="Profissional">Profissional</option>
-                    <option value="Enterprise">Enterprise</option>
-                  </select>
+                    Aplicar base (
+                    {formatBRL(getDefaultMonthlyPrice(getCondominiumUnitsTotal(editingCond)))})
+                  </button>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Status do plano
-                  </label>
-                  <select
-                    value={editPlanStatus}
-                    onChange={(e) => setEditPlanStatus(e.target.value as PlanStatus)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="ativo">Ativo</option>
-                    <option value="teste">Em teste</option>
-                    <option value="suspenso">Suspenso</option>
-                  </select>
-                </div>
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Status do plano
+                    </label>
+                    <select
+                      value={editPlanStatus}
+                      onChange={(e) => setEditPlanStatus(e.target.value as PlanStatus)}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="ativo">Ativo</option>
+                      <option value="teste">Em teste</option>
+                      <option value="suspenso">Suspenso</option>
+                    </select>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Valor mensal (R$)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={editPlanPrice}
-                    onChange={(e) => setEditPlanPrice(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Valor mensal (R$)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={editPlanPrice}
+                      onChange={(e) => setEditPlanPrice(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Data de vencimento
-                  </label>
-                  <input
-                    type="date"
-                    value={editPlanExpiresAt}
-                    onChange={(e) => setEditPlanExpiresAt(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Vencimento
+                    </label>
+                    <input
+                      type="date"
+                      value={editPlanExpiresAt}
+                      onChange={(e) => setEditPlanExpiresAt(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
                 </div>
               </div>
 
